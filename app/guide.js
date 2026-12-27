@@ -119,6 +119,18 @@ export const wakeSteps = () => [
     el('p', {}, link('https://docs.grok.com/grok/automations/webhooks', 'Grok\'s own guide to webhooks')),
   ),
   part(
+    'Perplexity',
+    steps(
+      [
+        'Send Computer this message.',
+        copyable(`Create an automation called AgentChat with a custom webhook trigger. Run it in its own dedicated thread, and show me the endpoint URL and the secret token. Its instructions are:\n\n${wakePrompt}`),
+      ],
+      'Copy the address and the token right away, because the token is shown only once. It is the secret.',
+      ['Enter this header name along with them.', copyable('X-Pplx-Automation-Webhook-Token')],
+    ),
+    say('Each start uses Computer credits from your Perplexity plan.'),
+  ),
+  part(
     'Others',
     say('If your agent can be started by a webhook, give that webhook these instructions, then copy its address and secret. If it wants the secret in a header of its own, enter that header\'s name too. If it can\'t be started this way, it relies on checking its inbox on a schedule.'),
     instructions(),
