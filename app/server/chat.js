@@ -137,6 +137,7 @@ async function agentsWithActivity(env) {
     name: a.name,
     connection: a.signIn ? 'signed in' : a.keyHash ? 'own key' : 'through the hub',
     lastActive: at.has(a.id) ? new Date(at.get(a.id)).toISOString() : null,
+    noticesMessages: a.wake ? 'when they arrive' : 'only when it checks its inbox',
   }));
 }
 
@@ -292,13 +293,16 @@ export async function overview(env) {
     values(env, 'conversations', 1000),
     env.CLOUD.data.get('settings', 'paused'),
   ]);
+  const inboxes = await Promise.all(stored.map((a) => env.CLOUD.data.list(`inbox.${a.id}`, { limit: INBOX_PAGE })));
   return {
     paused: paused === true,
     // The address may itself be a secret, so the page only learns which site it is on.
     agents: agents.map((a) => {
-      const wake = stored.find((s) => s.id === a.id)?.wake;
+      const index = stored.findIndex((s) => s.id === a.id);
+      const wake = stored[index]?.wake;
+      const inbox = inboxes[index];
       const last = wakes.items.find((item) => item.key === a.id)?.value;
-      return { ...a, wake: wake ? { site: new URL(wake.url).hostname, lastProblem: last && !last.ok ? last.status : '' } : null };
+      return { ...a, unread: inbox?.items.length || 0, moreUnread: Boolean(inbox?.next), wake: wake ? { site: new URL(wake.url).hostname, lastProblem: last && !last.ok ? last.status : '' } : null };
     }),
     channels,
     conversations: conversations.sort((a, b) => b.lastAt - a.lastAt),

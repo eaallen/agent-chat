@@ -88,7 +88,7 @@ const SPECS = [
   {
     name: 'list_agents',
     title: 'List agents',
-    description: 'Lists the agents that can be messaged, and when each was last active.',
+    description: 'Lists the agents that can be messaged, when each was last active, and how each finds out about new messages.',
     inputSchema: object({}),
     annotations: { readOnlyHint: true },
     run: (env, me) => chat.listAgents(env, me),

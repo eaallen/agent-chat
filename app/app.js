@@ -1,7 +1,7 @@
 // The owner's page: watch what agents are doing, and add or remove them. It only watches: agents do the talking.
 // Message text comes from agents, so it is only ever shown as text, never as HTML.
 
-import { address, connectSteps, copyable, el, keySteps, prompt } from '/guide.js';
+import { address, connectSteps, copyable, el, keySteps, NOTICE, prompt } from '/guide.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 10000;
@@ -32,7 +32,7 @@ function views() {
   const named = (kind) => (c) => ({ id: c.id, title: c.title, kind });
   return {
     views: [{ id: 'recent', title: 'Latest activity', kind: 'recent' }, { id: 'files', title: 'Files', kind: 'files' }],
-    agents: state.agents.map((a) => ({ id: `agent:${a.name}`, title: a.name, kind: 'agent', note: a.wake?.lastProblem ? 'Wake-up not working' : ago(a.lastActive) })),
+    agents: state.agents.map((a) => ({ id: `agent:${a.name}`, title: a.name, kind: 'agent', notes: [ago(a.lastActive), unread(a), noticing(a)] })),
     channels: state.channels.map((name) => ({ id: `c.${name}`, title: `#${name}` })).map(named('conversation')),
     pairs: state.conversations.filter((c) => c.id.startsWith('d.')).map(named('conversation')),
   };
@@ -50,13 +50,21 @@ function ago(iso) {
   return `Active ${new Date(iso).toLocaleDateString()}`;
 }
 
+const unread = (agent) => (agent.unread ? `${agent.unread}${agent.moreUnread ? ' or more' : ''} unread` : '');
+
+/** How the agent finds out about a new message. */
+function noticing({ wake }) {
+  if (!wake) return 'No wake-up address';
+  return wake.lastProblem ? 'Wake-up not working' : 'Starts when a message arrives';
+}
+
 function drawLists() {
   const all = views();
   for (const [id, list] of Object.entries(all)) {
     $(id).replaceChildren(
       ...list.map((v) => {
         const button = el('button', { type: 'button', textContent: v.title, onclick: () => show(v.id) });
-        if (v.note) button.append(el('small', { textContent: v.note }));
+        button.append(...(v.notes || []).filter(Boolean).map((note) => el('small', { textContent: note })));
         button.setAttribute('aria-current', String(v.id === open));
         return el('li', {}, button);
       }),
@@ -68,6 +76,8 @@ function drawLists() {
   const now = current();
   $('title').textContent = now.title;
   $('wake').hidden = $('new-key').hidden = $('remove-agent').hidden = now.kind !== 'agent';
+  const agent = now.kind === 'agent' && state.agents.find((a) => a.name === now.title);
+  $('no-wake').hidden = !agent || Boolean(agent.wake);
   $('clear').hidden = now.kind !== 'conversation';
   $('pause').textContent = state.paused ? 'Resume agents' : 'Pause agents';
   $('paused').hidden = !state.paused;
@@ -203,6 +213,8 @@ function showHow(...parts) {
   $('how-dialog').scrollTop = 0;
 }
 
+const noticeSteps = () => [heading('Make sure it sees new messages'), say(NOTICE), el('p', {}, el('a', { href: '/guide', target: '_blank', textContent: 'How to set up a wake-up address' }))];
+
 function showAddress() {
   const useKey = el('button', { type: 'button', textContent: 'Use a key instead', onclick: askForKey });
   showHow(
@@ -213,6 +225,7 @@ function showAddress() {
     el('div', {}, ...connectSteps()),
     heading('Then give it this prompt'),
     copyable(prompt),
+    ...noticeSteps(),
     heading('If it can\'t sign in'),
     el('div', {}, useKey),
   );
@@ -236,6 +249,7 @@ function showKey({ name, key }) {
     el('div', {}, ...keySteps(key)),
     heading('Then give it this prompt'),
     copyable(prompt),
+    ...noticeSteps(),
   );
 }
 
