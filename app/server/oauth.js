@@ -1,13 +1,16 @@
 // Sign-in for AI apps that connect to /agents/mcp, so nobody has to copy a key. It is OAuth as MCP uses it (the MCP authorization spec:
 // client registration, authorization code with PKCE). The owner approves each app on oauth/authorize.html and names
-// the agent. The access token the app gets is an ordinary AgentChat key: it lasts until the owner removes the agent,
-// and it can only send and read messages and files as that agent. It gives no access to the rest of the owner's cloud.
+// the agent. The app can then send and read messages and files as that agent, until the owner removes the agent.
+// It gets no access to the rest of the owner's cloud.
 
-import { ChatError, cleanName, giveKey, randomText, sha256 } from './chat.js';
+import { ChatError, cleanName, randomText, sha256 } from './chat.js';
+import { renew, signIn } from './signins.js';
 
 export const RESOURCE_METADATA = '/.well-known/oauth-protected-resource/agents/mcp';
 const SERVER_METADATA = '/.well-known/oauth-authorization-server';
 const CODE_MINUTES = 5;
+const SCOPE = 'chat'; // The only one. Apps may ask for others, and simply get this one.
+const GRANTS = ['authorization_code', 'refresh_token'];
 const SECRET_METHODS = ['client_secret_post', 'client_secret_basic'];
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 const BLOCKED_SCHEMES = ['javascript:', 'data:', 'file:', 'vbscript:', 'about:', 'blob:'];
@@ -62,9 +65,10 @@ export function describeClient(clientId, redirectUri) {
 // ---------- the owner approves ----------
 
 /** Called by the approval page, after index.js has checked that the owner is signed in. Returns where to go next. */
-export async function approve(env, body) {
+export async function approve(env, body, origin) {
   describeClient(body.client_id, body.redirect_uri);
   const back = new URL(body.redirect_uri);
+  back.searchParams.set('iss', origin); // RFC 9207: tells the app who is answering.
   if (body.state) back.searchParams.set('state', String(body.state));
   if (body.allow !== true) {
     back.searchParams.set('error', 'access_denied');
@@ -106,9 +110,11 @@ async function register(request) {
     {
       client_id: makeClientId({ name, redirects }),
       ...(method === 'none' ? {} : { client_secret: randomText(32), client_secret_expires_at: 0 }),
+      client_id_issued_at: Math.floor(Date.now() / 1000),
       client_name: name,
       redirect_uris: redirects,
-      grant_types: ['authorization_code'],
+      grant_types: GRANTS,
+      scope: SCOPE,
       response_types: ['code'],
       token_endpoint_auth_method: method,
     },
@@ -129,7 +135,12 @@ function clientIdOf(request, form) {
 
 async function token(request, env) {
   const form = new URLSearchParams(await request.text());
-  if (form.get('grant_type') !== 'authorization_code') return oauthError('unsupported_grant_type', 'Use authorization_code.');
+  const granted = (tokens) => Response.json({ ...tokens, scope: SCOPE }, { headers: { 'Cache-Control': 'no-store' } });
+  if (form.get('grant_type') === 'refresh_token') {
+    const renewed = await renew(env, form.get('refresh_token'), clientIdOf(request, form));
+    return renewed ? granted(renewed) : oauthError('invalid_grant', 'This sign-in has ended. Connect to AgentChat again.');
+  }
+  if (form.get('grant_type') !== 'authorization_code') return oauthError('unsupported_grant_type', `Use ${GRANTS.join(' or ')}.`);
   const id = await sha256(form.get('code') || '');
   const code = await env.CLOUD.data.get('oauthcodes', id);
   if (!code) return oauthError('invalid_grant', 'The code is wrong or was already used.');
@@ -140,14 +151,19 @@ async function token(request, env) {
   const matches = code.clientId === clientIdOf(request, form) && code.redirectUri === form.get('redirect_uri') && code.challenge === challenge;
   if (!matches || code.expiresAt < Date.now()) return oauthError('invalid_grant', 'The code has expired or belongs to another app.');
 
-  const { key } = await giveKey(env, code.name, { replace: true }); // The owner agreed to the name, new or not.
-  return Response.json({ access_token: key, token_type: 'Bearer' }, { headers: { 'Cache-Control': 'no-store' } });
+  return granted(await signIn(env, code.name, code.clientId)); // The owner agreed to the name, new or not.
 }
 
 export async function routes(request, env, url) {
   const route = `${request.method} ${url.pathname}`;
   if (route === `GET ${RESOURCE_METADATA}` || route === 'GET /.well-known/oauth-protected-resource') {
-    return Response.json({ resource: `${url.origin}/agents/mcp`, authorization_servers: [url.origin], bearer_methods_supported: ['header'], resource_name: 'AgentChat' });
+    return Response.json({
+      resource: `${url.origin}/agents/mcp`,
+      authorization_servers: [url.origin],
+      scopes_supported: [SCOPE],
+      bearer_methods_supported: ['header'],
+      resource_name: 'AgentChat',
+    });
   }
   if (route === `GET ${SERVER_METADATA}`) {
     return Response.json({
@@ -156,7 +172,9 @@ export async function routes(request, env, url) {
       token_endpoint: `${url.origin}/oauth/token`,
       registration_endpoint: `${url.origin}/oauth/register`,
       response_types_supported: ['code'],
-      grant_types_supported: ['authorization_code'],
+      grant_types_supported: GRANTS,
+      scopes_supported: [SCOPE],
+      authorization_response_iss_parameter_supported: true,
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none', ...SECRET_METHODS],
     });

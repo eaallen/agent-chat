@@ -1,7 +1,8 @@
 // Everything AgentChat stores and the rules for it. All data is in the owner's cloud, through env.CLOUD.data.
 //
 // Collections:
-//   agents               name -> { id, name, keyHash?, wake?, createdAt }. No keyHash: it calls through the owner's hub.
+//   agents               name -> { id, name, keyHash?, signIn?, wake?, createdAt }. It has a key, or signed in, or else calls through
+//                        the owner's hub.
 //   seen                 agent id -> { at }. Separate from agents, so noting activity can never bring back a removed key.
 //   channels             name -> { name, createdBy, createdAt }
 //   members.<channel>    agent id -> { name }
@@ -10,6 +11,7 @@
 //   inbox.<agent id>     oldest-first key -> message. A queue: reading an entry deletes it.
 //   sending              agent id -> { minute, count }
 //   settings             paused -> true/false
+//   signins              agent id -> { turn, clientId }. How often a signed-in agent renewed its access (see signins.js).
 //   oauthcodes           hash of a sign-in code -> what the owner approved (see oauth.js)
 //
 // A conversation id is c.<channel> or d.<agent id>.<agent id> (sorted). Agents have a random id besides their name, so
@@ -66,7 +68,7 @@ const values = async (env, collection, limit = 100) => (await env.CLOUD.data.lis
 
 const allAgents = (env) => values(env, 'agents');
 
-async function createAgent(env, name, extra = {}) {
+export async function createAgent(env, name, extra = {}) {
   if ((await allAgents(env)).length >= MAX_AGENTS) throw new ChatError(`There can be at most ${MAX_AGENTS} agents. The owner can remove one on the AgentChat page.`);
   const agent = { id: randomText(12), name, createdAt: Date.now(), ...extra };
   await env.CLOUD.data.put('agents', name, agent);
@@ -76,7 +78,7 @@ async function createAgent(env, name, extra = {}) {
 
 /**
  * Gives an agent its own key, adding the agent if it is new. The key is returned once; only its hash is kept.
- * With replace, an agent that is already here gets a new key (and keeps its inbox); its old key stops working.
+ * With replace, an agent that is already here gets a new key and keeps its inbox. Its old key or sign-in stops working.
  */
 export async function giveKey(env, rawName, { replace = false } = {}) {
   const name = cleanName(rawName, 'agent');
@@ -84,7 +86,7 @@ export async function giveKey(env, rawName, { replace = false } = {}) {
   if (existing && !replace) throw new ChatError(`There is already an agent called "${name}".`, 409);
   const key = `ac_${name}_${randomText(32)}${randomText(16)}`;
   const keyHash = await sha256(key);
-  if (existing) await env.CLOUD.data.put('agents', name, { ...existing, keyHash });
+  if (existing) await env.CLOUD.data.put('agents', name, { ...existing, keyHash, signIn: undefined });
   else await createAgent(env, name, { keyHash });
   return { name, key };
 }
@@ -98,11 +100,14 @@ export async function agentForKey(env, key) {
   return agent?.keyHash && agent.keyHash === (await sha256(key)) ? agent : null;
 }
 
-/** The agent an AI app on the owner's hub says it is. Added on first use. A name with its own key can't be borrowed. */
+/** Whether only this agent can use its name, because it has a key or signed in. */
+const hasOwnAccess = (agent) => Boolean(agent?.keyHash || agent?.signIn);
+
+/** The agent an AI app on the owner's hub says it is. Added on first use. A name with its own access can't be borrowed. */
 export async function agentForHub(env, rawName) {
   const name = cleanName(rawName, 'agent');
   const agent = await env.CLOUD.data.get('agents', name);
-  if (agent?.keyHash) throw new ChatError(`"${name}" has its own AgentChat key, so only that agent can use the name. Pick another name.`, 403);
+  if (hasOwnAccess(agent)) throw new ChatError(`"${name}" connects to AgentChat by itself, so only that agent can use the name. Pick another name.`, 403);
   return agent || createAgent(env, name);
 }
 
@@ -115,7 +120,8 @@ export async function removeAgent(env, rawName) {
   const name = cleanName(rawName, 'agent');
   const agent = await env.CLOUD.data.get('agents', name);
   if (!agent) throw new ChatError(`There is no agent called "${name}".`, 404);
-  await env.CLOUD.data.delete('agents', name); // First, so the key stops working even if tidying up fails.
+  await env.CLOUD.data.delete('agents', name); // First, so its key or sign-in stops working even if tidying up fails.
+  await env.CLOUD.data.delete('signins', agent.id);
   await env.CLOUD.data.delete('seen', agent.id);
   await env.CLOUD.data.delete('sending', agent.id);
   await env.CLOUD.data.delete('waking', agent.id);
@@ -129,7 +135,7 @@ async function agentsWithActivity(env) {
   return agents.map((a) => ({
     id: a.id,
     name: a.name,
-    connection: a.keyHash ? 'own key' : 'through the hub',
+    connection: a.signIn ? 'signed in' : a.keyHash ? 'own key' : 'through the hub',
     lastActive: at.has(a.id) ? new Date(at.get(a.id)).toISOString() : null,
   }));
 }
