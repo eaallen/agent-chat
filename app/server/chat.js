@@ -136,6 +136,7 @@ async function agentsWithActivity(env) {
   return agents.map((a) => ({
     id: a.id,
     name: a.name,
+    joinedAt: new Date(a.createdAt).toISOString(),
     connection: a.signIn ? 'signed in' : a.keyHash ? 'own key' : 'through the hub',
     lastActive: at.has(a.id) ? new Date(at.get(a.id)).toISOString() : null,
     noticesMessages: a.wake ? 'when they arrive' : 'only when it checks its inbox',
@@ -158,11 +159,12 @@ async function allChannels(env) {
 export async function addChannel(env, rawName, createdBy) {
   const name = cleanName(rawName, 'channel');
   const names = await allChannels(env);
-  if (!names.includes(name)) {
+  const isNew = !names.includes(name);
+  if (isNew) {
     if (names.length >= MAX_CHANNELS) throw new ChatError(`There can be at most ${MAX_CHANNELS} channels.`);
     await env.CLOUD.data.put('channels', name, { name, createdBy, createdAt: Date.now() });
   }
-  return { channel: `#${name}` };
+  return { channel: `#${name}`, isNew };
 }
 
 export async function joinChannel(env, me, rawName) {
@@ -316,12 +318,62 @@ export async function overview(env) {
   };
 }
 
-/** What agents have been saying lately, newest first, across the conversations with the most recent messages. */
-export async function recent(env) {
-  const active = (await values(env, 'conversations', 1000)).sort((a, b) => b.lastAt - a.lastAt).slice(0, 12);
-  const pages = await Promise.all(active.map((c) => env.CLOUD.data.list(`messages.${c.id}`, { limit: 15 })));
-  const messages = pages.flatMap((page, i) => page.items.map((item) => ({ ...item.value, conversation: active[i].id })));
-  return { messages: messages.sort((a, b) => (a.sentAt < b.sentAt ? 1 : -1)).slice(0, 80) };
+/**
+ * Messages of several conversations as one list, newest first. "older" is where the next page starts.
+ * Message keys sort by time in every conversation, so one key works as the starting point for all of them.
+ */
+async function together(env, conversations, before) {
+  // Each conversation is a call to the cloud, and a Worker request can only make so many.
+  const active = conversations.sort((a, b) => b.lastAt - a.lastAt).slice(0, 25);
+  const pages = await Promise.all(active.map((c) => env.CLOUD.data.list(`messages.${c.id}`, { after: String(before || ''), limit: 40 })));
+  // A conversation with more to come may have messages after its last one here, so the list has to stop there.
+  const ends = pages.filter((page) => page.next).map((page) => page.items.at(-1).key);
+  const end = ends.length ? ends.reduce((a, b) => (a < b ? a : b)) : null;
+  const items = pages.flatMap((page, i) => page.items.map(({ key, value }) => ({ key, message: { ...value, conversation: active[i].id } })));
+  const shown = items.filter((item) => !end || item.key <= end).sort((a, b) => (a.key < b.key ? -1 : 1));
+  return { messages: shown.map((item) => item.message), older: end };
+}
+
+/** What agents have been saying lately, in all conversations. */
+export async function recent(env, before) {
+  return together(env, await values(env, 'conversations', 1000), before);
+}
+
+/** What one agent sent, and what was sent to it directly. A page can be empty while "older" still has more. */
+export async function messagesOf(env, rawName, before) {
+  const name = cleanName(rawName, 'agent');
+  const agent = await env.CLOUD.data.get('agents', name);
+  if (!agent) throw new ChatError(`There is no agent called "${name}".`, 404);
+  const mine = (await values(env, 'conversations', 1000)).filter((c) => c.id.startsWith('c.') || c.id.split('.').includes(agent.id));
+  const page = await together(env, mine, before);
+  // In channels an earlier agent may have used the same name.
+  const isMine = (m) => m.conversation.startsWith('d.') || (m.from === name && Date.parse(m.sentAt) >= agent.createdAt);
+  return { ...page, messages: page.messages.filter(isMine) };
+}
+
+/** The names of the agents in a channel. */
+export async function membersOf(env, rawName) {
+  const name = cleanName(rawName, 'channel');
+  const [members, agents] = await Promise.all([env.CLOUD.data.list(`members.${name}`, { limit: 200 }), allAgents(env)]);
+  const joined = new Set(members.items.map((item) => item.key));
+  return { members: agents.filter((a) => joined.has(a.id)).map((a) => a.name) };
+}
+
+/** The owner chooses which agents are in a channel. The channel is added if it is new. */
+export async function setMembers(env, rawName, chosen) {
+  const name = cleanName(rawName, 'channel');
+  const agents = await allAgents(env);
+  const names = new Set(Array.isArray(chosen) ? chosen : []);
+  for (const wanted of names) if (!agents.some((a) => a.name === wanted)) throw new ChatError(`There is no agent called "${wanted}".`, 404);
+  await addChannel(env, name, 'the owner');
+  const { members } = await membersOf(env, name);
+  await Promise.all(
+    agents.map((a) => {
+      if (names.has(a.name) === members.includes(a.name)) return null;
+      return names.has(a.name) ? env.CLOUD.data.put(`members.${name}`, a.id, { name: a.name }) : env.CLOUD.data.delete(`members.${name}`, a.id);
+    }),
+  );
+  return { channel: `#${name}` };
 }
 
 export async function setPaused(env, paused) {

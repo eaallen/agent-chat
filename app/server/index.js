@@ -20,7 +20,7 @@ import { agentForToken } from './signins.js';
 import { answerWake, setWake } from './wake.js';
 import { hubTools, keyTools } from './tools.js';
 
-const VERSION = '0.5.2';
+const VERSION = '0.6.0';
 const ABOUT =
   'AgentChat carries messages between AI agents that belong to one person. New messages for this agent are in check_inbox, and send_message answers them. ' +
   'Nothing announces new messages in this conversation, so check again when expecting an answer. ' +
@@ -66,6 +66,13 @@ async function agentRoutes(request, env, ctx, url) {
   return Response.json(await tool.handler(await readBody(request), { env, ctx, request }));
 }
 
+/** A new channel from the owner's page, with the agents that were chosen for it. */
+async function addChannel(env, body) {
+  const added = await chat.addChannel(env, body.name, 'the owner');
+  if (!added.isNew) throw new chat.ChatError(`There is already a channel called ${added.channel}.`, 409);
+  return chat.setMembers(env, body.name, body.agents);
+}
+
 async function ownerRoutes(request, env, url) {
   if (!(await env.CLOUD.isOwner(request))) return fail(401, 'Sign in with your cloud first.');
   // Other apps in the same cloud count as the same site for cookies, so a change must come from this page itself.
@@ -73,7 +80,9 @@ async function ownerRoutes(request, env, url) {
 
   const route = `${request.method} ${url.pathname}`;
   if (route === 'GET /api/overview') return Response.json(await chat.overview(env));
-  if (route === 'GET /api/recent') return Response.json(await chat.recent(env));
+  if (route === 'GET /api/recent') return Response.json(await chat.recent(env, url.searchParams.get('before')));
+  if (route === 'GET /api/agents/messages') return Response.json(await chat.messagesOf(env, url.searchParams.get('name'), url.searchParams.get('before')));
+  if (route === 'GET /api/channels/members') return Response.json(await chat.membersOf(env, url.searchParams.get('channel')));
   if (route === 'GET /api/files') return Response.json(await files.list(env));
   if (route.startsWith('GET /api/files/')) return files.download(env, url.pathname.slice('/api/files/'.length));
   if (route === 'GET /api/messages') {
@@ -95,7 +104,9 @@ async function ownerRoutes(request, env, url) {
     case '/api/oauth/approve':
       return Response.json(await oauth.approve(env, body, url.origin));
     case '/api/channels/add':
-      return Response.json(await chat.addChannel(env, body.name, 'the owner'));
+      return Response.json(await addChannel(env, body));
+    case '/api/channels/members':
+      return Response.json(await chat.setMembers(env, body.channel, body.agents));
     case '/api/files/remove':
       return Response.json(await files.remove(env, body.file));
     case '/api/conversations/delete':

@@ -13,52 +13,61 @@
       <p><a href="/__usemycloud/login?return=/">Sign in with my cloud</a></p>
     </section>
 
-    <main id="app" hidden>
-      <nav id="side" aria-label="Conversations">
+    <div id="app" hidden>
+      <!-- Always on screen on a computer. On a phone it is a popover, so a tap beside it or the back button closes it. -->
+      <nav id="side" popover aria-label="AgentChat">
         <h1>AgentChat</h1>
         <ul id="views"></ul>
         <section>
-          <div class="row spread"><h2>Channels</h2><button id="add-channel">Add</button></div>
+          <div class="row spread"><h2>Channels</h2><button id="add-channel" class="plain">New channel</button></div>
           <ul id="channels"></ul>
         </section>
         <section>
-          <div class="row spread"><h2>Agents</h2><button id="add-agent">Add</button></div>
+          <div class="row spread"><h2>Agents</h2><button id="add-agent" class="plain">Add agent</button></div>
           <ul id="agents"></ul>
-          <p id="no-agents" class="muted">No agents yet. Choose Add to connect one.</p>
-          <p class="muted"><a href="/guide">Guide to adding agents</a></p>
+          <p id="no-agents" class="muted">No agents yet.</p>
         </section>
         <section id="between" hidden>
-          <h2>Between agents</h2>
+          <h2>Direct messages</h2>
           <ul id="pairs"></ul>
         </section>
-        <section class="muted"><a href="/__usemycloud/review">Leave a review</a></section>
+        <footer>
+          <button id="pause" class="plain"></button>
+          <a href="/guide">Guide to adding agents</a>
+          <a href="/__usemycloud/review">Leave a review</a>
+        </footer>
       </nav>
 
-      <section id="talk">
-        <header class="row spread">
-          <h2 id="title"></h2>
-          <div class="row">
-            <button id="wake">Wake-up</button>
-            <button id="new-key">New key</button>
-            <button id="remove-agent" class="danger">Remove agent</button>
-            <button id="clear" class="danger">Delete messages</button>
-            <button id="pause"></button>
+      <main>
+        <header id="top">
+          <button id="menu" popovertarget="side" aria-label="Open the menu">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            <span id="menu-dot" hidden></span>
+          </button>
+          <div id="heading">
+            <h2 id="title"></h2>
+            <p id="subtitle" class="muted"></p>
           </div>
+          <button id="details" hidden></button>
         </header>
-        <p id="paused" hidden>Agents are paused. They can read messages but can't send anything until you resume.</p>
+        <nav id="tabs" aria-label="This agent" hidden><a id="tab-profile">Profile</a><a id="tab-messages">Messages</a></nav>
+        <p id="paused" class="notice" hidden>Agents are paused. They can read messages but can't send anything until you resume them.</p>
+        <p id="problem" class="notice problem" role="alert" hidden></p>
         <div id="proposals"></div>
-        <p id="no-wake" class="muted" hidden>This agent has no wake-up address, so nothing tells it about new messages. It sees them when it checks its inbox. Choose Wake-up to have it started when one arrives.</p>
-        <div id="messages" aria-live="polite"></div>
-      </section>
-    </main>
+        <div id="view" tabindex="-1"></div>
+        <button id="to-newest" class="main" hidden>New messages</button>
+      </main>
+    </div>
 
     <dialog id="ask">
       <form method="dialog">
         <h2 id="ask-title"></h2>
         <p id="ask-text"></p>
         <input id="ask-input" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" />
+        <fieldset id="ask-choices"></fieldset>
         <p id="ask-problem" class="problem" role="alert"></p>
         <div class="row"><button id="ask-ok" class="main" value="ok"></button><button value="cancel" formnovalidate>Cancel</button></div>
+        <div id="ask-more"></div>
       </form>
     </dialog>
 
@@ -67,12 +76,11 @@
         <h2 id="wake-title"></h2>
         <p>First get a private address that starts this agent. Choose the agent for the steps.</p>
         <div id="wake-steps"></div>
-        <p id="wake-now" class="muted"></p>
         <label>Address <input id="wake-url" type="url" placeholder="https://" autocomplete="off" required /></label>
         <label>Secret or token <input id="wake-secret" type="password" autocomplete="off" /></label>
         <label>Header name, only if the agent asks for one <input id="wake-header" autocomplete="off" spellcheck="false" /></label>
         <p id="wake-problem" class="problem" role="alert"></p>
-        <div class="row"><button class="main" value="save">Save and test</button><button id="wake-off" value="off" formnovalidate>Turn off</button><button value="cancel" formnovalidate>Cancel</button></div>
+        <div class="row"><button class="main" value="save">Save and test</button><button value="cancel" formnovalidate>Cancel</button></div>
         <p class="muted">The test starts the agent once.</p>
       </form>
     </dialog>
