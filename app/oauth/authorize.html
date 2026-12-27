@@ -15,6 +15,11 @@
       <label id="replace-row" class="row" hidden><input id="replace" type="checkbox" style="width: auto" /> <span>That agent is already here. This is the same agent, so connect it again. Its earlier connection stops working.</span></label>
       <div class="row"><button class="main" value="allow">Connect</button><button value="deny" formnovalidate>Don't connect</button></div>
     </form>
+    <section id="done" class="card" hidden>
+      <h1 id="done-title"></h1>
+      <p>You should now be back in your app. If not, use this link within 5 minutes.</p>
+      <p><a id="back">Return to the app</a></p>
+    </section>
     <p id="problem" class="card problem" role="alert" hidden></p>
     <script type="module" src="/oauth/authorize.js"></script>
   </body>

@@ -23,6 +23,15 @@ async function start() {
   $('form').hidden = false;
 }
 
+/** Returns to the app. Some phones only open another app from a tap, so there is also a link. */
+function goBack(address, allowed) {
+  $('form').hidden = true;
+  $('done-title').textContent = allowed ? 'Approved' : 'Not connected';
+  $('back').href = address;
+  $('done').hidden = false;
+  location.assign(address);
+}
+
 $('name').oninput = () => {
   $('replace-row').hidden = true;
   $('replace').checked = false;
@@ -34,7 +43,7 @@ $('form').onsubmit = async (event) => {
   const body = { ...asked, allow: event.submitter?.value !== 'deny', name: $('name').value, replace: $('replace').checked };
   const res = await fetch('/api/oauth/approve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = await res.json();
-  if (res.ok) return location.assign(data.redirect);
+  if (res.ok) return goBack(data.redirect, body.allow);
   if (res.status === 409) $('replace-row').hidden = false;
   problem(data.error);
 };
