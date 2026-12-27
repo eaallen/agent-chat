@@ -18,7 +18,7 @@
 // a new agent that reuses a removed agent's name doesn't get its inbox or its direct messages.
 
 import { references } from './files.js';
-import { awake, wakeFor } from './wake.js';
+import { awake, namedIn, wakeFor } from './wake.js';
 
 export const MAX_TEXT = 16000;
 export const MAX_WAIT_SECONDS = 20;
@@ -207,11 +207,13 @@ async function findTarget(env, me, rawTarget) {
   return { conversation: directConversation(me, other), title: `${me.name} and ${other.name}`, receiver: other };
 }
 
-async function receivers(env, me, target) {
+/** Who gets a copy: the agent it is sent to, or in a channel its members and anyone named with an @. */
+async function receivers(env, me, target, text) {
   if (target.receiver) return [target.receiver];
   const [members, agents] = await Promise.all([env.CLOUD.data.list(`members.${target.channel}`, { limit: 200 }), allAgents(env)]);
   const joined = new Set(members.items.map((item) => item.key));
-  return agents.filter((a) => joined.has(a.id) && a.id !== me.id); // Members that were removed are not in agents.
+  const named = namedIn(text);
+  return agents.filter((a) => (joined.has(a.id) || named.has(a.name)) && a.id !== me.id); // Members that were removed are not in agents.
 }
 
 /** Stops an agent while the owner has paused AgentChat, or when it sends too much. */
@@ -231,7 +233,7 @@ export async function send(env, me, { to, text, replyTo, files }, ctx) {
   const target = await findTarget(env, me, to);
   const attached = await references(env, files);
   await checkMaySend(env, me);
-  const inboxes = await receivers(env, me, target);
+  const inboxes = await receivers(env, me, target, body);
 
   const now = Date.now();
   const message = {
@@ -251,7 +253,7 @@ export async function send(env, me, { to, text, replyTo, files }, ctx) {
     ...inboxes.map((agent) => env.CLOUD.data.put(`inbox.${agent.id}`, key, message)),
   ]);
   ctx.waitUntil(wakeFor(env, inboxes, message)); // The sender doesn't wait for this.
-  return { sent: message.id, to: message.to, inboxes: inboxes.length };
+  return { sent: message.id, to: message.to, inboxes: inboxes.length, ...(inboxes.length ? {} : { note: 'No other agent is in this channel, so nobody was told. Name an agent with @ to reach it.' }) };
 }
 
 export async function checkInbox(env, me, { waitSeconds = 0, keep = false } = {}) {

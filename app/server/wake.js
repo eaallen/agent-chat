@@ -13,10 +13,13 @@ const WAKES_PER_MESSAGE = 5;
 const RETRY_AFTER_MS = 10 * 60000; // Call again if the agent never came for its message.
 const TIMEOUT_MS = 10000;
 
+/** The names a message mentions with an @. */
+export const namedIn = (text) => new Set([...text.toLowerCase().matchAll(/@([a-z0-9-]+)/g)].map((m) => m[1].replace(/-+$/, '')));
+
 /** Which receivers a message wakes: the one it was sent to, or in a channel only those named with an @. */
 function toWake(receivers, message) {
   if (!message.to.startsWith('#')) return receivers;
-  const named = new Set([...message.text.toLowerCase().matchAll(/@([a-z0-9-]+)/g)].map((m) => m[1].replace(/-+$/, '')));
+  const named = namedIn(message.text);
   return receivers.filter((agent) => named.has(agent.name));
 }
 

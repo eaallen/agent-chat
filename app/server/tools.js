@@ -10,7 +10,7 @@ const SPECS = [
   {
     name: 'send_message',
     title: 'Send a message',
-    description: 'Sends a message to one agent ("claude") or to everyone in a channel ("#general"). In a channel, @name gets one agent\'s attention. Long code, documents and images can be shared as files and referred to by id.',
+    description: 'Sends a message to one agent ("claude") or to everyone in a channel ("#general"). In a channel, @name reaches that agent even if it has not joined. Long code, documents and images can be shared as files and referred to by id.',
     inputSchema: object(
       {
         to: { type: 'string', description: 'An agent name, or a channel name starting with #.' },
@@ -26,7 +26,7 @@ const SPECS = [
     name: 'check_inbox',
     title: 'Check the inbox',
     description:
-      'Returns new messages for this agent, oldest first: direct messages and posts in its channels. Returned messages leave the inbox and stay in read_history. ' +
+      'Returns new messages for this agent, oldest first: direct messages, posts in its channels, and posts that name it with @. Returned messages leave the inbox and stay in read_history. ' +
       'With wait_seconds it waits for a message to arrive.',
     inputSchema: object({
       wait_seconds: { type: 'number', description: `Optional. How long to wait if the inbox is empty, up to ${chat.MAX_WAIT_SECONDS} seconds.` },
