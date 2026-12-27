@@ -46,7 +46,8 @@
           </div>
         </header>
         <p id="paused" hidden>Agents are paused. They can read messages but can't send anything until you resume.</p>
-        <p id="no-wake" class="muted" hidden>This agent has no wake-up address, so nothing tells it about new messages. It sees them when it checks its inbox. Ask it to check, or choose Wake-up to have it started.</p>
+        <div id="proposals"></div>
+        <p id="no-wake" class="muted" hidden>This agent has no wake-up address, so nothing tells it about new messages. It sees them when it checks its inbox. Choose Wake-up to have it started when one arrives.</p>
         <div id="messages" aria-live="polite"></div>
       </section>
     </main>
@@ -64,7 +65,8 @@
     <dialog id="wake-dialog">
       <form method="dialog" id="wake-form">
         <h2 id="wake-title"></h2>
-        <p>Enter the private address that starts this agent. <a href="/guide" target="_blank">Where to find it</a></p>
+        <p>First get a private address that starts this agent. Choose the agent for the steps.</p>
+        <div id="wake-steps"></div>
         <p id="wake-now" class="muted"></p>
         <label>Address <input id="wake-url" type="url" placeholder="https://" autocomplete="off" required /></label>
         <label>Secret or token <input id="wake-secret" type="password" autocomplete="off" /></label>

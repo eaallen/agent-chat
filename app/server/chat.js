@@ -125,6 +125,7 @@ export async function removeAgent(env, rawName) {
   await env.CLOUD.data.delete('seen', agent.id);
   await env.CLOUD.data.delete('sending', agent.id);
   await env.CLOUD.data.delete('waking', agent.id);
+  await env.CLOUD.data.delete('wakeasks', agent.id);
   await env.CLOUD.data.delete('wakes', agent.id);
   return { removed: name };
 }
@@ -285,10 +286,11 @@ export async function history(env, me, { with: other, before, limit = 20 }) {
 // ---------- the owner's page ----------
 
 export async function overview(env) {
-  const [agents, stored, wakes, channels, conversations, paused] = await Promise.all([
+  const [agents, stored, wakes, proposals, channels, conversations, paused] = await Promise.all([
     agentsWithActivity(env),
     allAgents(env),
     env.CLOUD.data.list('wakes', { limit: 100 }),
+    env.CLOUD.data.list('wakeasks', { limit: 100 }),
     allChannels(env),
     values(env, 'conversations', 1000),
     env.CLOUD.data.get('settings', 'paused'),
@@ -296,13 +298,18 @@ export async function overview(env) {
   const inboxes = await Promise.all(stored.map((a) => env.CLOUD.data.list(`inbox.${a.id}`, { limit: INBOX_PAGE })));
   return {
     paused: paused === true,
-    // The address may itself be a secret, so the page only learns which site it is on.
+    // An address in use may itself be a secret, so the page only learns which site it is on.
     agents: agents.map((a) => {
       const index = stored.findIndex((s) => s.id === a.id);
       const wake = stored[index]?.wake;
       const inbox = inboxes[index];
       const last = wakes.items.find((item) => item.key === a.id)?.value;
       return { ...a, unread: inbox?.items.length || 0, moreUnread: Boolean(inbox?.next), wake: wake ? { site: new URL(wake.url).hostname, lastProblem: last && !last.ok ? last.status : '' } : null };
+    }),
+    // The owner decides about these, so the whole address is shown, but never the secret.
+    proposals: proposals.items.flatMap(({ key, value }) => {
+      const agent = stored.find((s) => s.id === key);
+      return agent ? [{ agent: agent.name, id: value.id, url: value.url, header: value.header, hasSecret: Boolean(value.secret), replaces: Boolean(agent.wake) }] : [];
     }),
     channels,
     conversations: conversations.sort((a, b) => b.lastAt - a.lastAt),

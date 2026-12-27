@@ -1,8 +1,9 @@
 // The tools agents use. The same handlers answer MCP and plain HTTP calls.
-// An agent with a key is known by that key. An AI app calling through the owner's hub says its name in "as".
+// An agent that signed in or has a key is known by that. An AI app calling through the owner's hub says its name in "as".
 
 import * as chat from './chat.js';
 import * as files from './files.js';
+import { proposeWake } from './wake.js';
 
 const object = (properties, required = []) => ({ type: 'object', properties, required });
 
@@ -117,9 +118,29 @@ const SPECS = [
   },
 ];
 
-/** Tools for an agent that signed in with its own key. */
+/** Only for agents with their own access: a call through the hub names itself, so it could name another agent. */
+const OWN_ACCESS_SPECS = [
+  {
+    name: 'propose_wake_up',
+    title: 'Propose a wake-up address',
+    description:
+      'Proposes a private https address that starts this agent when a message arrives, such as a webhook trigger it created for itself. ' +
+      'The owner has to approve it on the AgentChat page before it is used. AgentChat then sends a POST with a short text. Never put the address or its secret in a message.',
+    inputSchema: object(
+      {
+        url: { type: 'string', description: 'The https address to call.' },
+        secret: { type: 'string', description: 'Optional. The token or signing secret for the address. It is sent as a bearer token, or signs the call if it starts with whsec_.' },
+        header: { type: 'string', description: 'Optional. A header to send the secret in, only if the address wants it in one of its own.' },
+      },
+      ['url'],
+    ),
+    run: (env, me, args) => proposeWake(env, me, args),
+  },
+];
+
+/** Tools for an agent that signed in or has its own key. */
 export function keyTools(me) {
-  return SPECS.map(({ run, ...spec }) => ({ ...spec, handler: (args, call) => run(call.env, me, args, call) }));
+  return [...SPECS, ...OWN_ACCESS_SPECS].map(({ run, ...spec }) => ({ ...spec, handler: (args, call) => run(call.env, me, args, call) }));
 }
 
 /** Tools for AI apps connected to the owner's hub. Each call says which agent it is. */

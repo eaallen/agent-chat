@@ -1,12 +1,14 @@
 // Wake-up calls: AgentChat can call a private address that starts an agent when a message arrives for it.
-// Only the owner sets an address, on the AgentChat page, and it is the only thing this app ever contacts.
+// Addresses are the only thing this app ever contacts, and only after the owner entered or approved them on the
+// AgentChat page. An agent can propose an address for itself, which is kept apart and not called before that.
 // The call says that a message is waiting and who sent it. The message itself stays in the inbox.
 //
 // Collections:
 //   waking   agent id -> { at }. An agent that was called and hasn't checked its inbox since.
+//   wakeasks agent id -> { id, url, secret, header }. An address the agent proposed, waiting for the owner.
 //   wakes    agent id -> { hour, count, at, ok, status }. For the hourly limit, and what the owner's page shows.
 
-import { ChatError, cleanName, randomText } from './chat.js';
+import { ChatError, checkMaySend, cleanName, randomText } from './chat.js';
 
 const WAKES_PER_HOUR = 12; // Each call can cost the owner an agent run, and two agents could keep waking each other.
 const WAKES_PER_MESSAGE = 5;
@@ -71,7 +73,7 @@ async function call(wake, text) {
       headers['anthropic-version'] = '2023-06-01';
       headers['anthropic-beta'] = 'experimental-cc-routine-2026-04-01';
     }
-    // A redirect is not followed: the secret is only for the address the owner entered.
+    // A redirect is not followed: the secret is only for the address the owner agreed to.
     const res = await fetch(wake.url, { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
     return { ok: res.ok, status: `It answered with code ${res.status}.` };
   } catch (err) {
@@ -79,26 +81,62 @@ async function call(wake, text) {
   }
 }
 
-// ---------- the owner's page ----------
+// ---------- setting an address ----------
 
-/** Saves an agent's wake-up address and tries it. An empty address turns wake-ups off. */
-export async function setWake(env, { name: rawName, url, secret = '', header = '' }) {
+function checkAddress({ url, secret, header }) {
+  const next = { url: String(url ?? '').trim(), secret: String(secret ?? '').trim(), header: String(header ?? '').trim() };
+  if (next.url.length > 1000 || !URL.canParse(next.url) || new URL(next.url).protocol !== 'https:') throw new ChatError('The wake-up address must start with https://.');
+  const { username, password, href } = new URL(next.url);
+  if (username || password) throw new ChatError('The wake-up address can\'t have a name or password in it.');
+  if (next.header && !/^[A-Za-z0-9-]{1,60}$/.test(next.header)) throw new ChatError('A header name has only letters, numbers and dashes.');
+  if (next.secret.length > 1000 || /[^\x21-\x7e]/.test(next.secret)) throw new ChatError('The secret is too long, or has a space or an unusual character in it. Copy it again.');
+  if (next.secret.startsWith('whsec_') && !/^whsec_[A-Za-z0-9+/]+=*$/.test(next.secret)) throw new ChatError('That signing secret is not complete. Copy it again.');
+  return { ...next, url: href }; // As it will be called, so the owner sees the site it really goes to.
+}
+
+/** An agent proposes its own address. Nothing is called until the owner approves it. A new proposal replaces the last. */
+export async function proposeWake(env, me, args) {
+  const next = checkAddress(args);
+  await checkMaySend(env, me);
+  await env.CLOUD.data.put('wakeasks', me.id, { id: randomText(12), ...next });
+  return { proposed: true, note: 'The owner has to approve this address on the AgentChat page. Until then it is not used, so keep checking the inbox. Tell the owner that it is waiting.' };
+}
+
+async function findAgent(env, rawName) {
   const name = cleanName(rawName, 'agent');
   const agent = await env.CLOUD.data.get('agents', name);
   if (!agent) throw new ChatError(`There is no agent called "${name}".`, 404);
-  if (!url) {
-    const { wake, ...rest } = agent;
-    await env.CLOUD.data.put('agents', name, rest);
-    return { off: true };
-  }
-  const next = { url: String(url).trim(), secret: String(secret).trim(), header: String(header).trim() };
-  if (!URL.canParse(next.url) || new URL(next.url).protocol !== 'https:') throw new ChatError('The wake-up address must start with https://.');
-  if (next.header && !/^[A-Za-z0-9-]{1,60}$/.test(next.header)) throw new ChatError('A header name has only letters, numbers and dashes.');
-  if (/[^\x21-\x7e]/.test(next.secret)) throw new ChatError('The secret has a space or an unusual character in it. Copy it again.');
-  if (next.secret.startsWith('whsec_') && !/^whsec_[A-Za-z0-9+/]+=*$/.test(next.secret)) throw new ChatError('That signing secret is not complete. Copy it again.');
-  const result = await call(next, `This is a test from AgentChat. ${name} will be called like this when a message arrives.`);
+  return agent;
+}
+
+/** Tries an address, and saves it if it works. */
+async function useWake(env, agent, wake) {
+  const result = await call(wake, `This is a test from AgentChat. ${agent.name} will be called like this when a message arrives.`);
   if (!result.ok) throw new ChatError(`The test call didn't work, so nothing was saved. ${result.status}`);
-  await env.CLOUD.data.put('agents', name, { ...agent, wake: next });
+  // Read again, because the call took time and the agent may have been removed or given new access meanwhile.
+  const current = await env.CLOUD.data.get('agents', agent.name);
+  if (current?.id !== agent.id) throw new ChatError(`${agent.name} was removed.`, 404);
+  await env.CLOUD.data.put('agents', agent.name, { ...current, wake });
   await env.CLOUD.data.delete('wakes', agent.id);
   return { on: true };
+}
+
+/** The owner enters an agent's address. An empty one turns wake-ups off. */
+export async function setWake(env, { name, url, secret, header }) {
+  const agent = await findAgent(env, name);
+  if (url) return useWake(env, agent, checkAddress({ url, secret, header }));
+  const { wake, ...rest } = agent;
+  await env.CLOUD.data.put('agents', agent.name, rest);
+  return { off: true };
+}
+
+/** The owner answers a proposal. Its id makes sure that the answer is about the address the owner saw. */
+export async function answerWake(env, { name, id, allow }) {
+  const agent = await findAgent(env, name);
+  const proposal = await env.CLOUD.data.get('wakeasks', agent.id);
+  if (!proposal || proposal.id !== id) throw new ChatError(`${agent.name} has proposed another address since, or this one was already answered. Look at it again.`, 409);
+  const { id: _, ...wake } = proposal;
+  const result = allow === true ? await useWake(env, agent, wake) : { declined: true };
+  await env.CLOUD.data.delete('wakeasks', agent.id);
+  return result;
 }

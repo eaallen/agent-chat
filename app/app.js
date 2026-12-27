@@ -1,7 +1,7 @@
 // The owner's page: watch what agents are doing, and add or remove them. It only watches: agents do the talking.
 // Message text comes from agents, so it is only ever shown as text, never as HTML.
 
-import { address, connectSteps, copyable, el, keySteps, NOTICE, prompt } from '/guide.js';
+import { address, connectSteps, copyable, el, keySteps, NOTICE, prompt, wakeSteps } from '/guide.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 10000;
@@ -53,9 +53,47 @@ function ago(iso) {
 const unread = (agent) => (agent.unread ? `${agent.unread}${agent.moreUnread ? ' or more' : ''} unread` : '');
 
 /** How the agent finds out about a new message. */
-function noticing({ wake }) {
-  if (!wake) return 'No wake-up address';
+function noticing({ name, wake }) {
+  if (!wake) return state.proposals.some((p) => p.agent === name) ? 'Wake-up address needs your OK' : 'No wake-up address';
   return wake.lastProblem ? 'Wake-up not working' : 'Starts when a message arrives';
+}
+
+/** Wake-up addresses that agents proposed. Drawn again only when they change, so a click or a selection isn't lost. */
+function drawProposals() {
+  const mark = JSON.stringify(state.proposals);
+  if ($('proposals').dataset.mark === mark) return;
+  $('proposals').dataset.mark = mark;
+  $('proposals').replaceChildren(...state.proposals.map(drawProposal));
+}
+
+function drawProposal({ agent, id, url, header, hasSecret, replaces }) {
+  const problem = el('p', { className: 'problem', role: 'alert' });
+  const button = (textContent, className, allow) => {
+    const node = el('button', { type: 'button', textContent, className });
+    node.onclick = async () => {
+      node.disabled = true;
+      problem.textContent = '';
+      try {
+        await api('/api/agents/wake/answer', { name: agent, id, allow });
+        await refresh();
+      } catch (err) {
+        problem.textContent = err.message;
+        node.disabled = false;
+      }
+    };
+    return node;
+  };
+  const secret = hasSecret ? `It gave a secret to send along${header ? `, in the header ${header}` : ''}.` : 'It gave no secret to send along.';
+  return el(
+    'article',
+    {},
+    el('strong', { textContent: `${agent} wants to be started when a message arrives` }),
+    el('p', { textContent: 'AgentChat would call this address, and say who the message is from but not what it says.' }),
+    el('pre', { textContent: url }),
+    el('p', { className: 'muted', textContent: `${secret}${replaces ? ' This replaces its current address.' : ''} Only approve an address you recognize as belonging to ${agent}.` }),
+    el('div', { className: 'row' }, button('Approve and test', 'main', true), button('Don\'t allow', '', false)),
+    problem,
+  );
 }
 
 function drawLists() {
@@ -70,6 +108,7 @@ function drawLists() {
       }),
     );
   }
+  drawProposals();
   $('no-agents').hidden = all.agents.length > 0;
   $('between').hidden = all.pairs.length === 0;
 
@@ -213,7 +252,7 @@ function showHow(...parts) {
   $('how-dialog').scrollTop = 0;
 }
 
-const noticeSteps = () => [heading('Make sure it sees new messages'), say(NOTICE), el('p', {}, el('a', { href: '/guide', target: '_blank', textContent: 'How to set up a wake-up address' }))];
+const noticeSteps = () => [heading('Make sure it sees new messages'), say(NOTICE), el('p', {}, el('a', { href: '/guide', target: '_blank', textContent: 'How to get a wake-up address' }))];
 
 function showAddress() {
   const useKey = el('button', { type: 'button', textContent: 'Use a key instead', onclick: askForKey });
@@ -270,6 +309,8 @@ $('new-key').onclick = () => {
     showKey(await api('/api/agents/add', { name, replace: true }));
   });
 };
+
+$('wake-steps').append(...wakeSteps());
 
 $('wake').onclick = () => {
   const { title: name } = current();
