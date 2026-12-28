@@ -222,3 +222,40 @@ test('recent and agent messages are owner-only', async () => {
   assert.equal((await world.json(await world.request('/api/recent', withKey))).status, 401);
   assert.equal((await world.json(await world.request('/api/agents/messages?name=ada', withKey))).status, 401);
 });
+
+test('unread messages of an agent are what its inbox holds, and they go when it reads them', async () => {
+  const world = makeWorld();
+  const ada = await world.addAgent('ada');
+  const bea = await world.addAgent('bea');
+  await world.callTool('send_message', { to: 'bea', text: 'one' }, ada.key);
+  await world.callTool('send_message', { to: '#general', text: 'two' }, ada.key);
+  const unread = (name) => world.owner(`/api/agents/unread?name=${name}`);
+  const before = await unread('bea');
+  assert.equal(before.status, 200);
+  assert.deepEqual(before.body.messages.map((m) => m.text), ['one', 'two']);
+  assert.deepEqual(before.body.messages.map((m) => m.conversation), [`d.${[ada.agent.id, bea.agent.id].sort().join('.')}`, 'c.general']);
+  assert.equal(before.body.more, false);
+  assert.deepEqual((await unread('ada')).body.messages, []);
+
+  // Looking doesn't count as reading: the agent still gets them.
+  const inbox = await world.callTool('check_inbox', {}, bea.key);
+  assert.deepEqual(inbox.body.messages.map((m) => m.text), ['one', 'two']);
+  assert.deepEqual((await unread('bea')).body, { messages: [], more: false });
+});
+
+test('unread messages: removed sender, long inbox, unknown agent, and owner only', async () => {
+  const world = makeWorld();
+  const ada = await world.addAgent('ada');
+  const bea = await world.addAgent('bea');
+  await world.callTool('send_message', { to: 'bea', text: 'bye' }, ada.key);
+  await world.owner('/api/agents/remove', { method: 'POST', body: { name: 'ada' } });
+  assert.equal((await world.owner('/api/agents/unread?name=bea')).body.messages[0].conversation, '');
+  for (let i = 0; i < 200; i++) await world.env.CLOUD.data.put(`inbox.${bea.agent.id}`, `9${String(i).padStart(12, '0')}-seeded00`, { id: `s${i}`, from: 'ada', to: '#general', text: `${i}` });
+  const long = (await world.owner('/api/agents/unread?name=bea')).body;
+  assert.equal(long.messages.length, 200);
+  assert.equal(long.messages[0].text, 'bye');
+  assert.equal(long.more, true);
+  assert.equal((await world.owner('/api/agents/unread?name=nobody')).status, 404);
+  const withKey = { headers: { Authorization: `Bearer ${bea.key}` } };
+  assert.equal((await world.json(await world.request('/api/agents/unread?name=bea', withKey))).status, 401);
+});

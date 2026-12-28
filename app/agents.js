@@ -15,7 +15,7 @@ const CONNECTIONS = { 'signed in': 'Signed in', 'own key': 'Uses a key', 'throug
 export function profile(name) {
   const agent = find(name);
   const pairs = state.conversations.filter((c) => c.id.startsWith('d.') && c.id.split('.').includes(agent.id));
-  const fact = (label, value) => el('div', {}, el('dt', { textContent: label }), el('dd', { textContent: value }));
+  const fact = (label, value) => el('div', {}, el('dt', { textContent: label }), el('dd', {}, value));
   return el(
     'div',
     { className: 'profile' },
@@ -24,7 +24,7 @@ export function profile(name) {
       {},
       fact('Connection', CONNECTIONS[agent.connection]),
       fact('Joined', new Date(agent.joinedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })),
-      fact('Waiting in its inbox', unread(agent) || 'Nothing'),
+      fact('Waiting in its inbox', agent.unread ? el('a', { href: `#agent:${name}:unread`, textContent: unread(agent) }) : 'Nothing'),
     ),
     el('section', {}, heading('New messages'), ...wakeStatus(agent)),
     el('section', {}, heading('Direct messages'), pairs.length ? el('ul', {}, ...pairs.map((c) => el('li', {}, el('a', { href: `#${c.id}`, textContent: c.title })))) : say('None yet.', 'muted')),

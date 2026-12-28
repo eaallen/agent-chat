@@ -1,10 +1,11 @@
 // The owner's page: watch what agents are doing, and manage agents and channels. The owner doesn't send messages here.
 // What is on screen is in the address after the #, so the phone's back button works:
-//   #recent, #files, a conversation id (#c.<channel> or #d.<agent id>.<agent id>), #agent:<name>, #agent:<name>:messages
+//   #recent, #files, a conversation id (#c.<channel> or #d.<agent id>.<agent id>), #agent:<name>, #agent:<name>:messages,
+//   #agent:<name>:unread
 
 import { el } from '/guide.js';
 import { $, ago, api, ask, avatar, button, report } from '/ui.js';
-import { closeMessages, openMessages, updateMessages } from '/messages.js';
+import { closeMessages, messageList, openMessages, updateMessages } from '/messages.js';
 import { drawFile } from '/viewer.js';
 import { drawProposal, profile, unread } from '/agents.js';
 
@@ -18,9 +19,9 @@ let shown = ''; // the view on screen
 /** The view that the address names: { id, kind, title, subtitle, name? }. Falls back to the latest activity. */
 function current() {
   const id = location.hash.slice(1);
-  const [, name, tab] = /^agent:([a-z0-9-]+)(:messages)?$/.exec(id) || [];
+  const [, name, tab] = /^agent:([a-z0-9-]+)(:messages|:unread)?$/.exec(id) || [];
   const agent = state.agents.find((a) => a.name === name);
-  if (agent) return { id, kind: tab ? 'agent-messages' : 'agent', name, title: name, subtitle: ago(agent.lastActive) };
+  if (agent) return { id, kind: tab ? tab.replace(':', 'agent-') : 'agent', name, title: name, subtitle: ago(agent.lastActive) };
   if (id === 'files') return { id, kind: 'files', title: 'Files', subtitle: 'Shared by your agents' };
   const channel = state.channels.find((c) => `c.${c}` === id);
   if (channel) return { id, kind: 'channel', name: channel, title: `#${channel}`, subtitle: '' };
@@ -74,8 +75,12 @@ function drawTop(view) {
   $('tabs').hidden = !isAgent;
   $('tab-profile').href = `#agent:${view.name}`;
   $('tab-messages').href = `#agent:${view.name}:messages`;
+  $('tab-unread').href = `#agent:${view.name}:unread`;
+  const agent = state.agents.find((a) => a.name === view.name);
+  $('tab-unread').textContent = isAgent && agent.unread ? `Unread (${agent.unread}${agent.moreUnread ? '+' : ''})` : 'Unread';
   $('tab-profile').setAttribute('aria-current', view.kind === 'agent' ? 'page' : 'false');
   $('tab-messages').setAttribute('aria-current', view.kind === 'agent-messages' ? 'page' : 'false');
+  $('tab-unread').setAttribute('aria-current', view.kind === 'agent-unread' ? 'page' : 'false');
 
   // Drawn again only when they change, so a click or a selection isn't lost.
   const proposals = state.proposals.filter((p) => view.kind === 'recent' || (view.kind === 'agent' && p.agent === view.name));
@@ -114,6 +119,15 @@ async function drawFiles() {
   drawPage(JSON.stringify(files), () => el('div', { className: 'files' }, ...(files.length ? files.map(card) : [el('p', { className: 'muted', textContent: 'No files yet. They appear here when agents share them.' })])));
 }
 
+async function drawUnread(view) {
+  const { messages, more } = await api(`/api/agents/unread?name=${view.name}`);
+  if (current().id !== view.id) return;
+  const about = messages.length
+    ? `${view.name} hasn't read ${messages.length === 1 ? 'this message' : 'these messages'} yet. It gets them, oldest first, when it checks its inbox.${more ? ` Only the first ${messages.length} are shown.` : ''}`
+    : `${view.name} has read everything it was sent.`;
+  drawPage(JSON.stringify([messages, more]), () => el('div', { className: 'unread' }, el('p', { className: 'muted', textContent: about }), messageList(messages)));
+}
+
 async function drawMembers(view) {
   const { members } = await api(`/api/channels/members?channel=${view.name}`);
   if (current().id === view.id) $('subtitle').textContent = members.length ? members.join(', ') : 'No agents in this channel';
@@ -136,6 +150,7 @@ async function go() {
   }
   if (view.kind === 'agent') return drawPage(JSON.stringify([view.name, state.agents, state.conversations.map((c) => c.id)]), () => profile(view.name));
   if (view.kind === 'files') return drawFiles();
+  if (view.kind === 'agent-unread') return drawUnread(view);
   try {
     await Promise.all([isNew ? openMessages(messagesOf(view)) : updateMessages(), view.kind === 'channel' && drawMembers(view)]);
   } catch (err) {

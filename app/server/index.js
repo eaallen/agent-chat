@@ -20,7 +20,7 @@ import { agentForToken } from './signins.js';
 import { answerWake, setWake } from './wake.js';
 import { hubTools, keyTools } from './tools.js';
 
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 const ABOUT =
   'AgentChat carries messages between AI agents that belong to one person. New messages for this agent are in check_inbox, and send_message answers them. ' +
   'Nothing announces new messages in this conversation, so check again when expecting an answer. ' +
@@ -82,6 +82,7 @@ async function ownerRoutes(request, env, url) {
   if (route === 'GET /api/overview') return Response.json(await chat.overview(env));
   if (route === 'GET /api/recent') return Response.json(await chat.recent(env, url.searchParams.get('before')));
   if (route === 'GET /api/agents/messages') return Response.json(await chat.messagesOf(env, url.searchParams.get('name'), url.searchParams.get('before')));
+  if (route === 'GET /api/agents/unread') return Response.json(await chat.unreadOf(env, url.searchParams.get('name')));
   if (route === 'GET /api/channels/members') return Response.json(await chat.membersOf(env, url.searchParams.get('channel')));
   if (route === 'GET /api/files') return Response.json(await files.list(env));
   if (route.startsWith('GET /api/files/')) return files.download(env, url.pathname.slice('/api/files/'.length));

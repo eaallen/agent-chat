@@ -1,7 +1,8 @@
 // Files on the owner's page: how a file looks in a list, and a viewer that shows what is in it without a download.
 // Files come from agents, so nothing in them may run here. Text is shown as text, web pages as their source, and
-// pictures only as <img>, where a script in an SVG doesn't run.
+// pictures only as <img>, where a script in an SVG doesn't run. Code gets its colors in a closed-off frame (code.js).
 
+import { code } from '/code.js';
 import { readCsv } from '/csv.js';
 import { el } from '/guide.js';
 import { markdown } from '/markdown.js';
@@ -9,6 +10,7 @@ import { $, button } from '/ui.js';
 
 const MAX_TEXT = 500000; // characters shown of a long file
 const MAX_ROWS = 1000;
+const PLAIN = ['txt', 'text', 'log']; // everything else that is text may be code
 const IMAGE = /^image\/(png|jpeg|gif|webp)$/;
 
 const addressOf = (file) => `/api/files/${file.id}`;
@@ -78,7 +80,7 @@ async function read(file) {
   const cut = start.length < text.length ? [note('This is only the start of a long file. Download it to see the rest.')] : [];
   if (['md', 'markdown'].includes(ending)) return [...cut, el('div', { className: 'text' }, ...markdown(start))];
   if (ending === 'csv') return [...cut, ...table(start)];
-  return [...cut, el('pre', { textContent: start })];
+  return [...cut, PLAIN.includes(ending) ? el('pre', { textContent: start }) : code(file.name, start)];
 }
 
 function asText(bytes) {

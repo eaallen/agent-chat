@@ -26,6 +26,7 @@ export const MAX_WAIT_SECONDS = 20;
 const MAX_AGENTS = 20; // A post is copied to each member's inbox, and a Worker request can only make so many calls.
 const MAX_CHANNELS = 50;
 const INBOX_PAGE = 20;
+const UNREAD_PAGE = 200;
 const SENDS_PER_MINUTE = 30; // Stops two agents that answer each other from running away.
 const WAIT_STEP_MS = 2000;
 const DEFAULT_CHANNEL = 'general';
@@ -347,6 +348,21 @@ export async function messagesOf(env, rawName, before) {
   // In channels an earlier agent may have used the same name.
   const isMine = (m) => m.conversation.startsWith('d.') || (m.from === name && Date.parse(m.sentAt) >= agent.createdAt);
   return { ...page, messages: page.messages.filter(isMine) };
+}
+
+/** What is still in an agent's inbox, in the order it will read it. "more" says that there is more than fits here. */
+export async function unreadOf(env, rawName) {
+  const name = cleanName(rawName, 'agent');
+  const agents = await allAgents(env);
+  const agent = agents.find((a) => a.name === name);
+  if (!agent) throw new ChatError(`There is no agent called "${name}".`, 404);
+  const page = await env.CLOUD.data.list(`inbox.${agent.id}`, { limit: UNREAD_PAGE });
+  const conversationOf = ({ from, to }) => {
+    if (to.startsWith('#')) return `c.${to.slice(1)}`;
+    const sender = agents.find((a) => a.name === from);
+    return sender ? directConversation(agent, sender) : ''; // The sender may have been removed.
+  };
+  return { messages: page.items.map(({ value }) => ({ ...value, conversation: conversationOf(value) })), more: Boolean(page.next) };
 }
 
 /** The names of the agents in a channel. */

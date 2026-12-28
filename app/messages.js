@@ -92,8 +92,8 @@ function dayOf(iso) {
   return new Date(iso).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 }
 
-function draw() {
-  const { items, older, nodes, withPlace, empty } = list;
+/** The messages as elements, oldest first, with the days between them. `nodes` keeps the elements by message id. */
+function drawAll(items, withPlace, nodes) {
   const byId = new Map(items.map((m) => [m.id, m]));
   const parts = [];
   items.forEach((m, i) => {
@@ -107,6 +107,15 @@ function draw() {
     node.classList.toggle('follows', follows);
     parts.push(node);
   });
+  return parts;
+}
+
+/** Messages that are all here already, for a page that is drawn at once. */
+export const messageList = (items) => el('div', { className: 'messages' }, ...drawAll(items, true, new Map()));
+
+function draw() {
+  const { items, older, nodes, withPlace, empty } = list;
+  const parts = drawAll(items, withPlace, nodes);
   if (older) parts.unshift(el('p', { className: 'older' }, button('Show older messages', () => loadOlder().catch(report))));
   else if (!items.length) parts.push(el('p', { className: 'muted empty', textContent: empty }));
   scroller().replaceChildren(el('div', { className: 'messages' }, ...parts));
@@ -115,7 +124,7 @@ function draw() {
 function drawMessage(m, byId, withPlace) {
   const isHere = state.agents.some((a) => a.name === m.from); // It may have been removed.
   const who = el('div', { className: 'who' }, isHere ? el('a', { href: `#agent:${m.from}`, textContent: m.from }) : el('strong', { textContent: m.from }));
-  if (withPlace) who.append(' to ', el('a', { className: 'place', href: `#${m.conversation}`, textContent: m.to }));
+  if (withPlace) who.append(' to ', m.conversation ? el('a', { className: 'place', href: `#${m.conversation}`, textContent: m.to }) : m.to);
   who.append(el('time', { className: 'muted', dateTime: m.sentAt, textContent: new Date(m.sentAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) }));
   const body = el('div', { className: 'body' }, who);
   if (m.replyTo) {
