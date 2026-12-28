@@ -1,8 +1,7 @@
-// Files: sharing, reading back, size limits, upload links.
+// Files: sharing, reading back and size limits.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorld } from './harness.js';
-import { sha256 } from '../app/server/chat.js';
 
 test('a shared text file reads back with its metadata', async () => {
   const world = makeWorld();
@@ -39,12 +38,12 @@ test('share_file needs exactly one of text or base64, and non-empty content', as
   assert.equal((await world.callTool('share_file', { name: 'a.txt', text: '' }, ada.key)).status, 400);
 });
 
-test('inline sharing over 1500000 characters is a 413 pointing at the upload link', async () => {
+test('inline sharing over 1500000 characters is a 413', async () => {
   const world = makeWorld();
   const ada = await world.addAgent('ada');
   const big = await world.callTool('share_file', { name: 'big.txt', text: 'x'.repeat(1500001) }, ada.key);
   assert.equal(big.status, 413);
-  assert.match(big.body.error, /get_upload_link/);
+  assert.match(big.body.error, /1500000 characters/);
 });
 
 test('base64 binary content is given as a link and downloads unchanged', async () => {
@@ -57,7 +56,7 @@ test('base64 binary content is given as a link and downloads unchanged', async (
   assert.ok(read.body.download);
   assert.equal(read.body.expiresInMinutes, 60);
   assert.equal(read.body.text, undefined);
-  const res = await world.request(`/agents/files/${shared.body.file.id}`, { headers: { Authorization: `Bearer ${ada.key}` } });
+  const res = await world.request(`/api/files/${shared.body.file.id}`, { headers: { 'x-test-owner': '1' } });
   assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes);
 });
 
@@ -118,49 +117,11 @@ test('a message can refer to at most 5 files, and they must exist', async () => 
   assert.equal((await world.callTool('send_message', { to: 'bea', text: 'ghost', files: ['0000000000001-abcdef01'] }, ada.key)).status, 404);
 });
 
-test('an upload link takes one file once, then it is gone', async () => {
-  const world = makeWorld();
-  const ada = await world.addAgent('ada');
-  const link = await world.callTool('get_upload_link', { name: 'up.txt' }, ada.key);
-  assert.equal(link.status, 200);
-  assert.equal(link.body.expiresInMinutes, 15);
-  const path = new URL(link.body.url).pathname;
-  const put = await world.json(await world.request(path, { method: 'PUT', body: 'uploaded bytes' }));
-  assert.equal(put.status, 200);
-  assert.equal(put.body.file.name, 'up.txt');
-  assert.equal(put.body.file.by, 'ada');
-  const again = await world.json(await world.request(path, { method: 'PUT', body: 'second try' }));
-  assert.equal(again.status, 404);
-  const read = await world.callTool('read_file', { file: put.body.file.id }, ada.key);
-  assert.equal(read.body.text, 'uploaded bytes');
-});
-
-test('an expired upload link is refused', async () => {
-  const world = makeWorld();
-  const code = 'expiredcode123';
-  await world.env.CLOUD.data.put('uploads', await sha256(code), { agent: 'ada', name: 'late.txt', expiresAt: Date.now() - 1000 });
-  const put = await world.json(await world.request(`/upload/${code}`, { method: 'PUT', body: 'too late' }));
-  assert.equal(put.status, 404);
-});
-
-test('an upload over 25 MB is a 413 by content length', async () => {
-  const world = makeWorld();
-  const ada = await world.addAgent('ada');
-  const link = await world.callTool('get_upload_link', { name: 'huge.bin' }, ada.key);
-  const path = new URL(link.body.url).pathname;
-  const put = await world.json(await world.request(path, {
-    method: 'PUT',
-    headers: { 'Content-Length': String(26 * 1024 * 1024) },
-    body: 'small body, lying header',
-  }));
-  assert.equal(put.status, 413);
-});
-
 test('downloading a file is an attachment with a sandbox policy, never a page', async () => {
   const world = makeWorld();
   const ada = await world.addAgent('ada');
   const shared = await world.callTool('share_file', { name: 'page.html', text: '<script>alert(1)</script>' }, ada.key);
-  const res = await world.request(`/agents/files/${shared.body.file.id}`, { headers: { Authorization: `Bearer ${ada.key}` } });
+  const res = await world.request(`/api/files/${shared.body.file.id}`, { headers: { 'x-test-owner': '1' } });
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-disposition') ?? '', /^attachment;/);
   assert.match(res.headers.get('content-security-policy') ?? '', /sandbox/);
@@ -173,5 +134,4 @@ test('sharing counts against the send cap and the owner pause', async () => {
   const ada = await world.addAgent('ada');
   await world.owner('/api/paused', { method: 'POST', body: { paused: true } });
   assert.equal((await world.callTool('share_file', { name: 'a.txt', text: 'x' }, ada.key)).status, 403);
-  assert.equal((await world.callTool('get_upload_link', { name: 'a.txt' }, ada.key)).status, 403);
 });

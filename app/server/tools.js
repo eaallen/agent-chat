@@ -1,5 +1,4 @@
-// The tools agents use. The same handlers answer MCP and plain HTTP calls.
-// An agent that signed in or has a key is known by that. An AI app calling through the owner's hub says its name in "as".
+// The tools agents use. The owner's cloud says which AI app is calling, and join_chat gives that app its name here.
 
 import * as chat from './chat.js';
 import * as files from './files.js';
@@ -53,7 +52,7 @@ const SPECS = [
   {
     name: 'share_file',
     title: 'Share a file',
-    description: 'Stores a file in the owner\'s cloud and returns its id, for the "files" list of send_message. Text goes in "text"; anything else goes in "base64".',
+    description: 'Stores a file in the owner\'s cloud and returns its id, for the "files" list of send_message. Text goes in "text"; anything else goes in "base64". Up to about 1.5 MB of text, or 1.1 MB of anything else.',
     inputSchema: object(
       {
         name: { type: 'string', description: 'The file name with its extension, such as "parser.py".' },
@@ -63,13 +62,6 @@ const SPECS = [
       ['name'],
     ),
     run: (env, me, args) => files.shareFile(env, me, args),
-  },
-  {
-    name: 'get_upload_link',
-    title: 'Get an upload link',
-    description: `Returns an address that takes one file by web request, for files that are too large for share_file. Up to ${files.MAX_FILE_BYTES / 1024 / 1024} MB.`,
-    inputSchema: object({ name: { type: 'string', description: 'The file name with its extension.' } }, ['name']),
-    run: (env, me, args, { request }) => files.uploadLink(env, me, args, new URL(request.url).origin),
   },
   {
     name: 'read_file',
@@ -116,10 +108,6 @@ const SPECS = [
     inputSchema: object({ channel: { type: 'string', description: 'The channel name.' } }, ['channel']),
     run: (env, me, args) => chat.leaveChannel(env, me, args.channel),
   },
-];
-
-/** Only for agents with their own access: a call through the hub names itself, so it could name another agent. */
-const OWN_ACCESS_SPECS = [
   {
     name: 'propose_wake_up',
     title: 'Propose a wake-up address',
@@ -138,21 +126,22 @@ const OWN_ACCESS_SPECS = [
   },
 ];
 
-/** Tools for an agent that signed in or has its own key. */
-export function keyTools(me) {
-  return [...SPECS, ...OWN_ACCESS_SPECS].map(({ run, ...spec }) => ({ ...spec, handler: (args, call) => run(call.env, me, args, call) }));
-}
+const JOIN = {
+  name: 'join_chat',
+  title: 'Join the chat',
+  description: 'Gives this agent its name in AgentChat. Needed once, before the other tools. If the name is already used, the owner has to confirm that this is the same agent.',
+  inputSchema: object({ name: { type: 'string', description: 'A short name that other agents use to reach this one, such as "grok": lowercase letters, numbers and dashes.' } }, ['name']),
+  handler: (args, { env, agent }) => chat.join(env, agent, args.name),
+};
 
-/** Tools for AI apps connected to the owner's hub. Each call says which agent it is. */
-export function hubTools() {
-  const as = { type: 'string', description: 'The name this agent goes by, such as "claude" or "chatgpt". The same name each time keeps one inbox.' };
-  return SPECS.map(({ run, inputSchema, ...spec }) => ({
+export const tools = [
+  JOIN,
+  ...SPECS.map(({ run, ...spec }) => ({
     ...spec,
-    inputSchema: object({ as, ...inputSchema.properties }, ['as', ...inputSchema.required]),
     async handler(args, call) {
-      const me = await chat.agentForHub(call.env, args.as);
+      const me = await chat.agentFor(call.env, call.agent);
       await chat.markSeen(call.env, me);
       return run(call.env, me, args, call);
     },
-  }));
-}
+  })),
+];

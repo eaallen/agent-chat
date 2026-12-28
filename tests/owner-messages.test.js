@@ -218,7 +218,7 @@ test('recent and agent messages are owner-only', async () => {
   const ada = await world.addAgent('ada');
   assert.equal((await world.json(await world.request('/api/recent'))).status, 401);
   assert.equal((await world.json(await world.request('/api/agents/messages?name=ada'))).status, 401);
-  const withKey = { headers: { Authorization: `Bearer ${ada.key}` } };
+  const withKey = { headers: { 'x-test-connection': ada.key } };
   assert.equal((await world.json(await world.request('/api/recent', withKey))).status, 401);
   assert.equal((await world.json(await world.request('/api/agents/messages?name=ada', withKey))).status, 401);
 });
@@ -256,6 +256,6 @@ test('unread messages: removed sender, long inbox, unknown agent, and owner only
   assert.equal(long.messages[0].text, 'bye');
   assert.equal(long.more, true);
   assert.equal((await world.owner('/api/agents/unread?name=nobody')).status, 404);
-  const withKey = { headers: { Authorization: `Bearer ${bea.key}` } };
+  const withKey = { headers: { 'x-test-connection': bea.key } };
   assert.equal((await world.json(await world.request('/api/agents/unread?name=bea', withKey))).status, 401);
 });

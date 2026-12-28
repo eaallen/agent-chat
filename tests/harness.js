@@ -11,14 +11,13 @@
 //   files.put(path, bytes, { contentType }), files.get(path) -> { body, arrayBuffer() } or null,
 //   files.delete(path), files.share(path, seconds) -> { url }
 //   isOwner(request) -> boolean. Here: header x-test-owner: 1 means the signed-in owner.
-//   mcp.serve(request, { tools, ... }, ctx) -> Response. Here it records the tools it was given
-//     and answers with their names, so tests can invoke handlers directly and check which
-//     tools each route offers. It does not speak the MCP wire protocol.
+//   mcp.serve(request, { tools, ... }, ctx) -> Response. Here the body is { tool, args }, and the answer has the tool's
+//     result or the error it threw. The real one speaks MCP and gets the caller from the owner's cloud. Here the header
+//     x-test-connection says which connection is calling. Without a tool, it answers with the names of the tools.
 // Values are stored through a JSON round trip, so undefined fields disappear, as they would
 // in real storage. Documented limits the code depends on are left to the code itself.
 
 import worker from '../app/server/index.js';
-import * as chat from '../app/server/chat.js';
 
 export const ORIGIN = 'https://agent-chat.test';
 
@@ -33,6 +32,8 @@ export function makeWorld() {
   };
 
   const env = {
+    HUB_URL: 'https://cloud.test',
+    APP_NAME: 'agent-chat',
     CLOUD: {
       data: {
         async get(name, key) {
@@ -73,12 +74,17 @@ export function makeWorld() {
         return request.headers.get('x-test-owner') === '1';
       },
       mcp: {
-        lastTools: null,
-        lastOptions: null,
-        async serve(request, options) {
-          env.CLOUD.mcp.lastTools = options.tools;
-          env.CLOUD.mcp.lastOptions = options;
-          return Response.json({ tools: options.tools.map((tool) => tool.name) });
+        async serve(request, options, ctx) {
+          const { tool, args } = await request.json();
+          if (!tool) return Response.json({ tools: options.tools.map((t) => t.name) });
+          const id = request.headers.get('x-test-connection');
+          const agent = id ? { id, name: `App of ${id}` } : null;
+          try {
+            return Response.json(await options.tools.find((t) => t.name === tool).handler(args, { env, ctx, request, agent }));
+          } catch (err) {
+            if (!err.status) throw err;
+            return Response.json({ error: err.message }, { status: err.status });
+          }
         },
       },
     },
@@ -106,21 +112,20 @@ export function makeWorld() {
 
   const json = async (response) => ({ status: response.status, headers: response.headers, body: await response.json().catch(() => null) });
 
-  // Plain HTTP tool call with an agent key or sign-in token, as scripts do it.
-  const callTool = async (tool, args, token) =>
-    json(await request(`/agents/call/${tool}`, {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: args ?? {},
-    }));
+  // A tool call that the owner's cloud passes on, from one of its connections.
+  const callTool = async (tool, args, connection) =>
+    json(await request('/mcp', { method: 'POST', headers: connection ? { 'x-test-connection': connection } : {}, body: { tool, args: args ?? {} } }));
 
   // Owner page call. Owner POSTs must carry a same-site Origin.
   const owner = async (path, { method = 'GET', body } = {}) =>
     json(await request(path, { method, headers: { 'x-test-owner': '1', Origin: ORIGIN }, body }));
 
-  // Adds an agent with its own key, the way the owner page does. Returns { name, key, agent }.
+  // Adds an agent, from a new connection. Returns { name, key, agent }, where key is the id of the connection.
+  let connections = 0;
   async function addAgent(name) {
-    const { key } = await chat.giveKey(env, name);
+    const key = `connection${++connections}`;
+    const joined = await callTool('join_chat', { name }, key);
+    if (joined.body?.you !== name) throw new Error(`${name} could not join: ${JSON.stringify(joined.body)}`);
     return { name, key, agent: await env.CLOUD.data.get('agents', name) };
   }
 
@@ -137,21 +142,4 @@ export function stubFetch(handler = () => new Response('ok', { status: 200 })) {
     return handler(url, init, calls.length);
   };
   return { calls, restore: () => { globalThis.fetch = real; } };
-}
-
-// PKCE S256 pair, as an OAuth client would make.
-export async function pkce() {
-  const verifier = 'test-verifier-' + 'a'.repeat(40);
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
-  const challenge = btoa(String.fromCharCode(...digest)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-  return { verifier, challenge };
-}
-
-// Registers an OAuth client and returns the parsed registration answer.
-export async function registerClient(world, body = {}) {
-  const response = await world.request('/oauth/register', {
-    method: 'POST',
-    body: { client_name: 'Test App', redirect_uris: ['https://app.example/callback'], ...body },
-  });
-  return world.json(response);
 }

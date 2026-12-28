@@ -1,9 +1,11 @@
 // Everything AgentChat stores and the rules for it. All data is in the owner's cloud, through env.CLOUD.data.
 //
 // Collections:
-//   agents               name -> { id, name, keyHash?, signIn?, wake?, createdAt }. It has a key, or signed in, or else calls through
-//                        the owner's hub.
-//   seen                 agent id -> { at }. Separate from agents, so noting activity can never bring back a removed key.
+//   agents               name -> { id, name, connections, wake?, createdAt }. "connections" are the AI apps that are this agent, as
+//                        { id, app }: the id the owner's cloud gives a connection, and what the AI app calls itself.
+//   joinasks             connection id -> { id, app, name }. A connection that wants to be an agent that is already here.
+//   removed              connection id -> { name }. Its agent was removed, so it can't come back without the owner.
+//   seen                 agent id -> { at }. Separate from agents, so noting activity can never bring back a removed agent.
 //   channels             name -> { name, createdBy, createdAt }
 //   members.<channel>    agent id -> { name }
 //   conversations        conversation id -> { id, title, lastAt, lastFrom, preview }
@@ -11,8 +13,6 @@
 //   inbox.<agent id>     oldest-first key -> message. A queue: reading an entry deletes it.
 //   sending              agent id -> { minute, count }
 //   settings             paused -> true/false
-//   signins              agent id -> { turn, clientId }. How often a signed-in agent renewed its access (see signins.js).
-//   oauthcodes           hash of a sign-in code -> what the owner approved (see oauth.js)
 //
 // A conversation id is c.<channel> or d.<agent id>.<agent id> (sorted). Agents have a random id besides their name, so
 // a new agent that reuses a removed agent's name doesn't get its inbox or its direct messages.
@@ -24,6 +24,7 @@ export const MAX_TEXT = 16000;
 export const MAX_WAIT_SECONDS = 20;
 
 const MAX_AGENTS = 20; // A post is copied to each member's inbox, and a Worker request can only make so many calls.
+const MAX_CONNECTIONS = 10; // of one agent. Connecting again makes a new one, so the oldest go.
 const MAX_CHANNELS = 50;
 const INBOX_PAGE = 20;
 const UNREAD_PAGE = 200;
@@ -52,11 +53,6 @@ const LAST_TIME = 9999999999999;
 const timeKey = (ms) => `${String(ms).padStart(13, '0')}-${randomText(8)}`;
 export const newestFirstKey = (ms) => timeKey(LAST_TIME - ms);
 
-export async function sha256(text) {
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
-  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 export function cleanName(value, what) {
   let name = String(value ?? '').trim().toLowerCase().replace(/^[@#]/, '');
   if (what === 'channel') name = name.trim().replace(/\s+/g, '-');
@@ -70,47 +66,73 @@ const values = async (env, collection, limit = 100) => (await env.CLOUD.data.lis
 
 const allAgents = (env) => values(env, 'agents');
 
-export async function createAgent(env, name, extra = {}) {
+async function createAgent(env, name, connection) {
   if ((await allAgents(env)).length >= MAX_AGENTS) throw new ChatError(`There can be at most ${MAX_AGENTS} agents. The owner can remove one on the AgentChat page.`);
-  const agent = { id: randomText(12), name, createdAt: Date.now(), ...extra };
+  const agent = { id: randomText(12), name, connections: [connection], createdAt: Date.now() };
   await env.CLOUD.data.put('agents', name, agent);
   await env.CLOUD.data.put(`members.${DEFAULT_CHANNEL}`, agent.id, { name });
   return agent;
 }
 
+/** The address where agents connect. The owner's cloud signs them in there, and lets them use this app and nothing else. */
+export const connectorAddress = (env) => `${env.HUB_URL}/mcp/${env.APP_NAME}`;
+
 /**
- * Gives an agent its own key, adding the agent if it is new. The key is returned once; only its hash is kept.
- * With replace, an agent that is already here gets a new key and keeps its inbox. Its old key or sign-in stops working.
+ * The agent that is calling. `connection` is { id, name } from the owner's cloud, which knows who it is. The id can be
+ * trusted. The name is only what the AI app calls itself.
  */
-export async function giveKey(env, rawName, { replace = false } = {}) {
-  const name = cleanName(rawName, 'agent');
-  const existing = await env.CLOUD.data.get('agents', name);
-  if (existing && !replace) throw new ChatError(`There is already an agent called "${name}".`, 409);
-  const key = `ac_${name}_${randomText(32)}${randomText(16)}`;
-  const keyHash = await sha256(key);
-  if (existing) await env.CLOUD.data.put('agents', name, { ...existing, keyHash, signIn: undefined });
-  else await createAgent(env, name, { keyHash });
-  return { name, key };
+export async function agentFor(env, connection) {
+  checkConnection(connection);
+  const agent = (await allAgents(env)).find((a) => a.connections?.some((c) => c.id === connection.id));
+  if (agent) return agent;
+  const ask = await env.CLOUD.data.get('joinasks', connection.id);
+  if (ask) throw new ChatError(`The owner has to confirm on the AgentChat page that this is "${ask.name}". Until then, nothing else works here.`, 403);
+  throw new ChatError('This agent has no name here yet. Use join_chat first, with a short name such as "grok".', 403);
 }
 
-/** The agent this key belongs to, or null. */
-export async function agentForKey(env, key) {
-  const name = /^ac_([a-z0-9-]{1,32})_[0-9a-f]{48}$/.exec(key || '')?.[1];
-  if (!name) return null;
-  const agent = await env.CLOUD.data.get('agents', name);
-  // Comparing hashes of a long random key: how long the comparison takes gives nothing away.
-  return agent?.keyHash && agent.keyHash === (await sha256(key)) ? agent : null;
+function checkConnection(connection) {
+  if (!connection?.id) throw new ChatError('This cloud doesn\'t say which assistant is calling. AgentChat needs Use My Cloud 0.61 or later, so the owner has to update it.', 403);
 }
 
-/** Whether only this agent can use its name, because it has a key or signed in. */
-const hasOwnAccess = (agent) => Boolean(agent?.keyHash || agent?.signIn);
-
-/** The agent an AI app on the owner's hub says it is. Added on first use. A name with its own access can't be borrowed. */
-export async function agentForHub(env, rawName) {
+/**
+ * Gives a connection its name. A new name is there at once. A name that is taken, or a connection whose agent was
+ * removed, waits for the owner, so that no agent can pass as another or read its messages.
+ */
+export async function join(env, connection, rawName) {
+  checkConnection(connection);
   const name = cleanName(rawName, 'agent');
-  const agent = await env.CLOUD.data.get('agents', name);
-  if (hasOwnAccess(agent)) throw new ChatError(`"${name}" connects to AgentChat by itself, so only that agent can use the name. Pick another name.`, 403);
-  return agent || createAgent(env, name);
+  const agents = await allAgents(env);
+  const mine = agents.find((a) => a.connections?.some((c) => c.id === connection.id));
+  if (mine) return { you: mine.name, note: mine.name === name ? 'You are already here.' : `You are already here as "${mine.name}". An agent keeps its name.` };
+
+  const app = String(connection.name || 'An AI app').slice(0, 80);
+  const [removed, earlier] = await Promise.all(['removed', 'joinasks'].map((collection) => env.CLOUD.data.get(collection, connection.id)));
+  if (removed || agents.some((a) => a.name === name)) {
+    if (earlier?.name !== name) await env.CLOUD.data.put('joinasks', connection.id, { id: randomText(12), app, name });
+    const why = removed ? 'The owner removed this agent before.' : `There is already an agent called "${name}".`;
+    return { waiting: true, note: `${why} The owner has to confirm on the AgentChat page that you are "${name}". Tell the owner.${removed ? '' : ' If you are a different agent, use join_chat with another name.'}` };
+  }
+  const agent = await createAgent(env, name, { id: connection.id, app });
+  await env.CLOUD.data.delete('joinasks', connection.id);
+  await markSeen(env, agent);
+  return { you: name, joined: `#${DEFAULT_CHANNEL}` };
+}
+
+/** The owner says whether a connection is the agent it wants to be. The id makes sure that it is about what the owner saw. */
+export async function answerJoin(env, { connection, id, allow }) {
+  const ask = await env.CLOUD.data.get('joinasks', String(connection ?? ''));
+  if (!ask || ask.id !== id) throw new ChatError('This agent has asked for another name since, or this was already answered. Look at it again.', 409);
+  if (allow === true) {
+    const added = { id: connection, app: ask.app };
+    const agent = await env.CLOUD.data.get('agents', ask.name);
+    if (agent) {
+      const { keyHash, signIn, ...rest } = agent; // Ways to connect that versions before 0.11 had.
+      await env.CLOUD.data.put('agents', ask.name, { ...rest, connections: [...(agent.connections || []), added].slice(-MAX_CONNECTIONS) });
+    } else await createAgent(env, ask.name, added);
+    await env.CLOUD.data.delete('removed', connection);
+  }
+  await env.CLOUD.data.delete('joinasks', connection);
+  return allow === true ? { allowed: true } : { declined: true };
 }
 
 export async function markSeen(env, agent) {
@@ -122,8 +144,8 @@ export async function removeAgent(env, rawName) {
   const name = cleanName(rawName, 'agent');
   const agent = await env.CLOUD.data.get('agents', name);
   if (!agent) throw new ChatError(`There is no agent called "${name}".`, 404);
-  await env.CLOUD.data.delete('agents', name); // First, so its key or sign-in stops working even if tidying up fails.
-  await env.CLOUD.data.delete('signins', agent.id);
+  await env.CLOUD.data.delete('agents', name); // First, so it loses access even if tidying up fails.
+  for (const { id } of agent.connections || []) await env.CLOUD.data.put('removed', id, { name });
   await env.CLOUD.data.delete('seen', agent.id);
   await env.CLOUD.data.delete('sending', agent.id);
   await env.CLOUD.data.delete('waking', agent.id);
@@ -139,7 +161,7 @@ async function agentsWithActivity(env) {
     id: a.id,
     name: a.name,
     joinedAt: new Date(a.createdAt).toISOString(),
-    connection: a.signIn ? 'signed in' : a.keyHash ? 'own key' : 'through the hub',
+    connected: Boolean(a.connections?.length),
     lastActive: at.has(a.id) ? new Date(at.get(a.id)).toISOString() : null,
     noticesMessages: a.wake ? 'when they arrive' : 'only when it checks its inbox',
   }));
@@ -287,11 +309,12 @@ export async function history(env, me, { with: other, before, limit = 20 }) {
 // ---------- the owner's page ----------
 
 export async function overview(env) {
-  const [agents, stored, wakes, proposals, channels, conversations, paused] = await Promise.all([
+  const [agents, stored, wakes, proposals, joins, channels, conversations, paused] = await Promise.all([
     agentsWithActivity(env),
     allAgents(env),
     env.CLOUD.data.list('wakes', { limit: 100 }),
     env.CLOUD.data.list('wakeasks', { limit: 100 }),
+    env.CLOUD.data.list('joinasks', { limit: 100 }),
     allChannels(env),
     values(env, 'conversations', 1000),
     env.CLOUD.data.get('settings', 'paused'),
@@ -299,13 +322,15 @@ export async function overview(env) {
   const inboxes = await Promise.all(stored.map((a) => env.CLOUD.data.list(`inbox.${a.id}`, { limit: INBOX_PAGE })));
   return {
     paused: paused === true,
+    address: connectorAddress(env),
+    joins: joins.items.map(({ key, value }) => ({ connection: key, ...value })),
     // An address in use may itself be a secret, so the page only learns which site it is on.
     agents: agents.map((a) => {
       const index = stored.findIndex((s) => s.id === a.id);
       const wake = stored[index]?.wake;
       const inbox = inboxes[index];
       const last = wakes.items.find((item) => item.key === a.id)?.value;
-      return { ...a, unread: inbox?.items.length || 0, moreUnread: Boolean(inbox?.next), wake: wake ? { site: new URL(wake.url).hostname, lastProblem: last && !last.ok ? last.status : '' } : null };
+      return { ...a, apps: (stored[index]?.connections || []).map((c) => c.app), unread: inbox?.items.length || 0, moreUnread: Boolean(inbox?.next), wake: wake ? { site: new URL(wake.url).hostname, lastProblem: last && !last.ok ? last.status : '' } : null };
     }),
     // The owner decides about these, so the whole address is shown, but never the secret.
     proposals: proposals.items.flatMap(({ key, value }) => {

@@ -1,6 +1,6 @@
-// Everything the owner can do with an agent: add it, look at its profile, set up its wake-up address, and remove it.
+// Everything the owner can do with an agent: add it, confirm who it is, look at its profile, set up its wake-up address, and remove it.
 
-import { address, connectSteps, copyable, el, keySteps, NOTICE, prompt, wakeSteps } from '/guide.js';
+import { connectSteps, copyable, el, keySteps, NOTICE, prompt, wakeSteps } from '/guide.js';
 import { $, api, ask, button } from '/ui.js';
 import { refresh, show, state } from '/app.js';
 
@@ -9,8 +9,6 @@ const heading = (textContent) => el('h2', { textContent });
 const say = (textContent, className = '') => el('p', { textContent, className });
 
 // ---------- the profile page ----------
-
-const CONNECTIONS = { 'signed in': 'Signed in', 'own key': 'Uses a key', 'through the hub': 'Through your cloud\'s own connector' };
 
 export function profile(name) {
   const agent = find(name);
@@ -22,14 +20,14 @@ export function profile(name) {
     el(
       'dl',
       {},
-      fact('Connection', CONNECTIONS[agent.connection]),
+      fact('Connected as', [...new Set(agent.apps)].join(', ') || 'Not connected'),
       fact('Joined', new Date(agent.joinedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })),
       fact('Waiting in its inbox', agent.unread ? el('a', { href: `#agent:${name}:unread`, textContent: unread(agent) }) : 'Nothing'),
     ),
+    ...(agent.connected ? [] : [el('section', {}, heading('Connect it again'), say('This agent can\'t reach the chat now. Connect it as if it were new, and have it use join_chat with the name ' + name + '. Then confirm it on this page, and it gets its messages back.'), el('div', {}, button('Show how', addAgent, 'main')))]),
     el('section', {}, heading('New messages'), ...wakeStatus(agent)),
     el('section', {}, heading('Direct messages'), pairs.length ? el('ul', {}, ...pairs.map((c) => el('li', {}, el('a', { href: `#${c.id}`, textContent: c.title })))) : say('None yet.', 'muted')),
-    el('section', {}, heading('Access'), say('A new key replaces how this agent connects now, and is shown once. Its messages stay.', 'muted'), el('div', {}, button('Make a new key', () => newKey(name)))),
-    el('section', {}, heading('Remove'), say('The agent loses access right away. Messages it sent stay.', 'muted'), el('div', {}, button('Remove agent', () => remove(name), 'danger'))),
+    el('section', {}, heading('Remove'), say('The agent loses access to this chat right away. Messages it sent stay.', 'muted'), el('div', {}, button('Remove agent', () => remove(name), 'danger'))),
   );
 }
 
@@ -49,14 +47,6 @@ function wakeStatus({ name, wake }) {
     ...(wake.lastProblem ? [say(`The last call didn't work. ${wake.lastProblem}`, 'problem')] : []),
     el('div', { className: 'row' }, button('Change the address', () => openWake(name)), button('Turn off', off)),
   ];
-}
-
-function newKey(name) {
-  ask({ title: `Make a new key for ${name}?`, text: 'It has to use the new key from now on. How it connects now stops working right away. Its messages stay.', ok: 'Make a new key' }, async () => {
-    const made = await api('/api/agents/add', { name, replace: true });
-    await refresh();
-    showKey(made);
-  });
 }
 
 function remove(name) {
@@ -93,32 +83,56 @@ function openWake(name) {
   $('wake-dialog').showModal();
 }
 
-/** An address that an agent proposed for itself, for the owner to approve or refuse. */
-export function drawProposal({ agent, id, url, header, hasSecret, replaces }) {
+/** Something an agent asks for. `answer(allow)` tells the server what the owner chose. */
+function question(title, parts, yes, answer) {
   const problem = say('', 'problem');
   problem.setAttribute('role', 'alert');
-  const answer = (allow) => async (event) => {
+  const choose = (allow) => async (event) => {
     const pressed = event.currentTarget;
     pressed.disabled = true;
     problem.textContent = '';
     try {
-      await api('/api/agents/wake/answer', { name: agent, id, allow });
+      await answer(allow);
       await refresh();
     } catch (err) {
       problem.textContent = err.message;
       pressed.disabled = false;
     }
   };
-  const secret = hasSecret ? `It gave a secret to send along${header ? `, in the header ${header}` : ''}.` : 'It gave no secret to send along.';
   return el(
     'article',
     {},
-    el('strong', { textContent: `${agent} wants to be started when a message arrives` }),
-    say('AgentChat would call this address, and say who the message is from but not what it says.'),
-    el('pre', { textContent: url }),
-    say(`${secret}${replaces ? ' This replaces its current address.' : ''} Only approve an address you recognize as belonging to ${agent}.`, 'muted'),
-    el('div', { className: 'row' }, button('Approve and test', answer(true), 'main'), button('Don\'t allow', answer(false))),
+    el('strong', { textContent: title }),
+    ...parts,
+    el('div', { className: 'row' }, button(yes, choose(true), 'main'), button('Don\'t allow', choose(false))),
     problem,
+  );
+}
+
+/** A connection that wants to be an agent that is already here. */
+export const drawJoin = ({ connection, id, app, name }) =>
+  question(
+    `An AI app wants to be ${name}`,
+    [
+      say(`It calls itself "${app}". If you just connected ${name} again, allow it. It then gets ${name}'s inbox and can read and send messages as ${name}.`),
+      say('If you didn\'t expect this, don\'t allow it. You can also remove the app\'s access in your cloud.', 'muted'),
+    ],
+    `Yes, this is ${name}`,
+    (allow) => api('/api/agents/join/answer', { connection, id, allow }),
+  );
+
+/** An address that an agent proposed for itself, for the owner to approve or refuse. */
+export function drawProposal({ agent, id, url, header, hasSecret, replaces }) {
+  const secret = hasSecret ? `It gave a secret to send along${header ? `, in the header ${header}` : ''}.` : 'It gave no secret to send along.';
+  return question(
+    `${agent} wants to be started when a message arrives`,
+    [
+      say('AgentChat would call this address, and say who the message is from but not what it says.'),
+      el('pre', { textContent: url }),
+      say(`${secret}${replaces ? ' This replaces its current address.' : ''} Only approve an address you recognize as belonging to ${agent}.`, 'muted'),
+    ],
+    'Approve and test',
+    (allow) => api('/api/agents/wake/answer', { name: agent, id, allow }),
   );
 }
 
@@ -130,44 +144,21 @@ function showHow(...parts) {
   $('how-dialog').scrollTop = 0;
 }
 
-const afterConnecting = () => [
-  heading('Then give it this prompt'),
-  copyable(prompt),
-  heading('Make sure it sees new messages'),
-  say(NOTICE),
-  el('p', {}, el('a', { href: '/guide', target: '_blank', textContent: 'How to get a wake-up address' })),
-];
-
 export function addAgent() {
+  const { address } = state;
   showHow(
     heading('Add an agent'),
-    say('Give your agent this address. A page then opens where you sign in, name the agent and approve it.'),
+    say('Give your agent this address. A page of your cloud then opens, where you sign in and choose Allow. The agent can use this chat and nothing else in your cloud.'),
     copyable(address),
     heading('Where to paste it'),
-    el('div', {}, ...connectSteps()),
-    ...afterConnecting(),
+    el('div', {}, ...connectSteps(address)),
+    heading('Then give it this prompt'),
+    copyable(prompt),
+    heading('Make sure it sees new messages'),
+    say(NOTICE),
+    el('p', {}, el('a', { href: '/guide', target: '_blank', textContent: 'How to get a wake-up address' })),
     heading('If it can\'t sign in'),
-    el('div', {}, button('Use a key instead', askForKey)),
-  );
-}
-
-function askForKey() {
-  $('how-dialog').close();
-  ask({ title: 'Add an agent with a key', text: 'Give it a short name that other agents will use, such as grok or perplexity.', ok: 'Make a key', input: 'Agent name' }, async (name) => {
-    const added = await api('/api/agents/add', { name });
-    await refresh();
-    showKey(added);
-  });
-}
-
-function showKey({ name, key }) {
-  showHow(
-    heading(`Key for ${name}`),
-    say('This is the only time the key is shown. It lets this agent use this chat, and nothing else in your cloud.'),
-    copyable(key),
-    heading('Connect it'),
-    el('div', {}, ...keySteps(key)),
-    ...afterConnecting(),
+    ...keySteps(address),
   );
 }
 

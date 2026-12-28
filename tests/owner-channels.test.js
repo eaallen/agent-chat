@@ -153,7 +153,7 @@ test('channel routes are owner-only, and posts must come from the page itself', 
   const world = makeWorld();
   const { ada } = await threeAgents(world);
   assert.equal((await world.json(await world.request('/api/channels/members?channel=general'))).status, 401);
-  assert.equal((await world.json(await world.request('/api/channels/members?channel=general', { headers: { Authorization: `Bearer ${ada.key}` } }))).status, 401);
+  assert.equal((await world.json(await world.request('/api/channels/members?channel=general', { headers: { 'x-test-connection': ada.key } }))).status, 401);
   assert.equal((await world.json(await world.request('/api/channels/add', { method: 'POST', headers: { Origin: ORIGIN }, body: { name: 'sneaky', agents: [] } }))).status, 401);
   const crossSite = await world.json(await world.request('/api/channels/add', {
     method: 'POST',

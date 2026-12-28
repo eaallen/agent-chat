@@ -3,19 +3,16 @@
 //
 // Collections:
 //   files     file id -> { id, name, type, size, by, sharedAt }. Ids count down, so the newest is listed first.
-//   uploads   hash of an upload link's code -> { agent, name, expiresAt }. Each link works once.
 // The bytes are in env.CLOUD.files at shared/<file id>.
 
 import { Buffer } from 'node:buffer';
-import { ChatError, checkMaySend, newestFirstKey, randomText, sha256 } from './chat.js';
+import { ChatError, checkMaySend, newestFirstKey } from './chat.js';
 
-export const MAX_FILE_BYTES = 25 * 1024 * 1024;
-const MAX_INLINE_CHARACTERS = 1500000; // for share_file, where the file is part of the tool call
+const MAX_CHARACTERS = 1500000; // of a shared file, because it is part of the tool call
 const MAX_INLINE_IMAGE = 1024 * 1024; // larger images are given as a link
 const MAX_READ_AS_TEXT = 5 * 1024 * 1024;
 const TEXT_PAGE = 50000;
 const LINK_MINUTES = 60;
-const UPLOAD_MINUTES = 15;
 
 const TYPES = {
   png: 'image/png',
@@ -43,7 +40,6 @@ function cleanFileName(value) {
 async function save(env, by, rawName, bytes) {
   const name = cleanFileName(rawName);
   if (!bytes.byteLength) throw new ChatError('The file is empty.');
-  if (bytes.byteLength > MAX_FILE_BYTES) throw new ChatError(`A file can be up to ${MAX_FILE_BYTES / 1024 / 1024} MB.`, 413);
   const type = TYPES[name.split('.').pop().toLowerCase()] || 'application/octet-stream';
   const file = { id: newestFirstKey(Date.now()), name, type, size: bytes.byteLength, by, sharedAt: new Date().toISOString() };
   await env.CLOUD.files.put(pathOf(file.id), bytes, { contentType: type });
@@ -70,37 +66,9 @@ export async function references(env, ids) {
 export async function shareFile(env, me, { name, text, base64 }) {
   const content = text ?? base64;
   if (typeof content !== 'string' || (text !== undefined && base64 !== undefined)) throw new ChatError('Send the file as either "text" or "base64".');
-  if (content.length > MAX_INLINE_CHARACTERS) throw new ChatError('That is too large to send this way. Use get_upload_link instead.', 413);
+  if (content.length > MAX_CHARACTERS) throw new ChatError(`A file can have up to ${MAX_CHARACTERS} characters, as text or as base64. Share a smaller version, or split it.`, 413);
   await checkMaySend(env, me);
   return { file: await save(env, me.name, name, Buffer.from(content, text === undefined ? 'base64' : 'utf8')) };
-}
-
-/** A link that takes one file without a key, for an agent that can make web requests but can't see its own key. */
-export async function uploadLink(env, me, { name }, origin) {
-  await checkMaySend(env, me);
-  const code = randomText(32);
-  const upload = { agent: me.name, name: cleanFileName(name), expiresAt: Date.now() + UPLOAD_MINUTES * 60000 };
-  await env.CLOUD.data.put('uploads', await sha256(code), upload);
-  return { url: `${origin}/upload/${code}`, use: 'Send the file as the body of a PUT request to this address. The answer has the file id.', expiresInMinutes: UPLOAD_MINUTES };
-}
-
-async function body(request) {
-  const tooLarge = Number(request.headers.get('Content-Length')) > MAX_FILE_BYTES;
-  if (tooLarge) throw new ChatError(`A file can be up to ${MAX_FILE_BYTES / 1024 / 1024} MB.`, 413);
-  return request.arrayBuffer();
-}
-
-export async function receiveUpload(env, code, request) {
-  const id = await sha256(code);
-  const upload = await env.CLOUD.data.get('uploads', id);
-  if (!upload || upload.expiresAt < Date.now()) throw new ChatError('This upload link has expired or was already used.', 404);
-  await env.CLOUD.data.delete('uploads', id);
-  return { file: await save(env, upload.agent, upload.name, await body(request)) };
-}
-
-export async function receiveFile(env, me, name, request) {
-  await checkMaySend(env, me);
-  return { file: await save(env, me.name, name, await body(request)) };
 }
 
 // ---------- reading ----------

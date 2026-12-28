@@ -7,7 +7,7 @@ import { el } from '/guide.js';
 import { $, ago, api, ask, avatar, button, report } from '/ui.js';
 import { closeMessages, messageList, openMessages, updateMessages } from '/messages.js';
 import { drawFile } from '/viewer.js';
-import { drawProposal, profile, unread } from '/agents.js';
+import { drawJoin, drawProposal, profile, unread } from '/agents.js';
 
 const REFRESH_MS = 10000;
 
@@ -45,8 +45,8 @@ function item(id, title, { mark, note, badge, isCurrent }) {
 }
 
 function agentItem(agent, view) {
-  const waiting = state.proposals.some((p) => p.agent === agent.name);
-  const note = agent.wake?.lastProblem ? 'Wake-up not working' : ago(agent.lastActive);
+  const waiting = state.proposals.some((p) => p.agent === agent.name) || state.joins.some((j) => j.name === agent.name);
+  const note = !agent.connected ? 'Not connected' : agent.wake?.lastProblem ? 'Wake-up not working' : ago(agent.lastActive);
   return item(`agent:${agent.name}`, agent.name, { mark: avatar(agent.name), note, badge: waiting ? 'Needs your OK' : unread(agent), isCurrent: view.name === agent.name && view.kind !== 'channel' });
 }
 
@@ -68,8 +68,9 @@ function drawTop(view) {
   $('details').hidden = !['channel', 'pair'].includes(view.kind);
   $('details').textContent = view.kind === 'channel' ? 'Manage' : 'Delete';
   $('paused').hidden = !state.paused;
-  $('menu-dot').hidden = !state.proposals.length;
-  $('menu').setAttribute('aria-label', state.proposals.length ? 'Open the menu. An agent needs your OK.' : 'Open the menu');
+  const isWaiting = state.proposals.length + state.joins.length > 0;
+  $('menu-dot').hidden = !isWaiting;
+  $('menu').setAttribute('aria-label', isWaiting ? 'Open the menu. An agent needs your OK.' : 'Open the menu');
 
   const isAgent = view.kind.startsWith('agent');
   $('tabs').hidden = !isAgent;
@@ -84,8 +85,9 @@ function drawTop(view) {
 
   // Drawn again only when they change, so a click or a selection isn't lost.
   const proposals = state.proposals.filter((p) => view.kind === 'recent' || (view.kind === 'agent' && p.agent === view.name));
-  const mark = JSON.stringify(proposals);
-  if ($('proposals').dataset.mark !== mark) $('proposals').replaceChildren(...proposals.map(drawProposal));
+  const joins = state.joins.filter((j) => view.kind === 'recent' || (view.kind === 'agent' && j.name === view.name));
+  const mark = JSON.stringify([joins, proposals]);
+  if ($('proposals').dataset.mark !== mark) $('proposals').replaceChildren(...joins.map(drawJoin), ...proposals.map(drawProposal));
   $('proposals').dataset.mark = mark;
 }
 

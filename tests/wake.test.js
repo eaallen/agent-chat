@@ -52,21 +52,6 @@ test('an agent can propose only for itself, a name in the arguments is ignored',
   assert.equal(await world.env.CLOUD.data.get('wakeasks', bea.agent.id), null);
 });
 
-test('propose_wake_up is offered to key agents and not through the hub', async () => {
-  const world = makeWorld();
-  const ada = await world.addAgent('ada');
-  const viaMcp = await world.json(await world.request('/agents/mcp', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${ada.key}` },
-    body: {},
-  }));
-  assert.ok(viaMcp.body.tools.includes('propose_wake_up'));
-  const viaHub = await world.json(await world.request('/mcp', { method: 'POST', body: {} }));
-  assert.ok(!viaHub.body.tools.includes('propose_wake_up'));
-  // Plain HTTP calls offer it too, with the same key.
-  assert.equal((await propose(world, ada)).status, 200);
-});
-
 test('non-https and credential-bearing addresses are refused', async () => {
   const world = makeWorld();
   const ada = await world.addAgent('ada');
@@ -120,7 +105,7 @@ test('overview is owner only and lists proposals without the secret', async () =
   const ada = await world.addAgent('ada');
   await propose(world, ada, { header: 'x-wake-secret' });
   assert.equal((await world.json(await world.request('/api/overview'))).status, 401);
-  assert.equal((await world.json(await world.request('/api/overview', { headers: { Authorization: `Bearer ${ada.key}` } }))).status, 401);
+  assert.equal((await world.json(await world.request('/api/overview', { headers: { 'x-test-connection': ada.key } }))).status, 401);
   const overview = await world.owner('/api/overview');
   assert.equal(overview.status, 200);
   assert.equal(overview.body.proposals.length, 1);
