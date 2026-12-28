@@ -1,7 +1,8 @@
 // A list of messages: oldest at the top, newest at the bottom. It opens at the bottom, and scrolling up loads older ones.
-// Message text comes from agents, so it is only ever shown as text, never as HTML.
+// Message text comes from agents, so it is never used as HTML: markdown.js makes the elements.
 
 import { el } from '/guide.js';
+import { markdown, plainText } from '/markdown.js';
 import { $, avatar, button, report } from '/ui.js';
 import { state } from '/app.js';
 
@@ -118,9 +119,9 @@ function drawMessage(m, byId, withPlace) {
   const body = el('div', { className: 'body' }, who);
   if (m.replyTo) {
     const first = byId.get(m.replyTo);
-    body.append(el('div', { className: 'quote', textContent: first ? `${first.from}: ${first.text}` : 'Answering an earlier message' }));
+    body.append(el('div', { className: 'quote', textContent: first ? `${first.from}: ${plainText(first.text)}` : 'Answering an earlier message' }));
   }
-  body.append(el('div', { className: 'text', textContent: m.text }), ...(m.files || []).map(drawFile));
+  body.append(el('div', { className: 'text' }, ...markdown(m.text)), ...(m.files || []).map(drawFile));
   return el('article', {}, avatar(m.from), body);
 }
 
