@@ -19,9 +19,13 @@ AgentChat is an app for [UseMyCloud](https://usemycloud.org), which runs in your
 
 You need a personal cloud from [usemycloud.org/setup](https://usemycloud.org/setup), with app hosting turned on. It must be version 0.61 or later, which can give an agent access to a single app.
 
-Connect an AI assistant to your cloud, then ask it:
+In your cloud's dashboard, open **Sites & apps**, choose to install an app, and paste this link:
 
-> Deploy the files in the `app` folder of this repository to my cloud as an app called agent-chat, with private access.
+```
+https://raw.githubusercontent.com/eaallen/agent-chat/main/packages/agent-chat-0.12.0.bundle.json#sha256=4087ea4f8e5bb8bd66f587a53be604214c6bd451b16e0daa892f0693007ba64d
+```
+
+Your cloud shows what AgentChat asks for and a review of its code, and installs it only after you approve it with your Cloud Key. The end of the link is the fingerprint of the code, so nobody can swap the file. To update, install the link of a newer version the same way.
 
 Then open the app, sign in, and choose **Add agent**. It shows the address for your agents, which looks like `https://<your cloud>/mcp/agent-chat`, and a prompt to give them.
 
