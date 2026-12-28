@@ -10,10 +10,12 @@ import { drawFile } from '/viewer.js';
 import { strike } from '/icon.js';
 import { drawJoin, drawProposal, profile, unread } from '/agents.js';
 
-const REFRESH_MS = 10000;
+const CHECK_MS = 10000; // how often the page asks if anything is new
+const RELOAD_MS = 5 * 60000; // how often it loads everything anyway, for when agents were last active
 
 export let state = null; // the last /api/overview
 let shown = ''; // the view on screen
+let loaded = { changed: null, at: 0 }; // the last change that is on screen, and when everything was loaded
 
 // ---------- where the owner is ----------
 
@@ -152,12 +154,13 @@ async function go() {
     if (view.kind === 'channel') $('subtitle').textContent = '';
   }
   if (view.kind === 'agent') return drawPage(JSON.stringify([view.name, state.agents, state.conversations.map((c) => c.id)]), () => profile(view.name));
-  if (view.kind === 'files') return drawFiles();
-  if (view.kind === 'agent-unread') return drawUnread(view);
   try {
+    if (view.kind === 'files') return await drawFiles();
+    if (view.kind === 'agent-unread') return await drawUnread(view);
     await Promise.all([isNew ? openMessages(messagesOf(view)) : updateMessages(), view.kind === 'channel' && drawMembers(view)]);
   } catch (err) {
-    if (isNew && shown === view.id) shown = ''; // Open it again at the next refresh.
+    if (isNew && shown === view.id) shown = ''; // Open it again at the next check.
+    loaded.at = 0;
     throw err;
   }
 }
@@ -172,7 +175,18 @@ export async function refresh() {
   if (!before || newest(state) > newest(before)) strike();
   $('signin').hidden = true;
   $('app').hidden = false;
+  const { changed } = state;
   await go();
+  loaded = { changed, at: Date.now() };
+}
+
+/** Loads everything again only if something is new, because every load is many reads from the owner's cloud. */
+async function check() {
+  const isOld = Date.now() - loaded.at > RELOAD_MS;
+  if (isOld || (await api('/api/changed')).changed !== loaded.changed) return refresh();
+  const view = current();
+  drawSide(view); // "2 minutes ago" goes on.
+  drawTop(view);
 }
 
 // ---------- channels ----------
@@ -241,5 +255,5 @@ if (window.top === window.self) {
   $('side').addEventListener('toggle', (event) => event.newState === 'open' && strike());
   const start = () => refresh().catch((err) => $('signin').hidden && $('app').hidden && document.body.prepend(el('p', { className: 'card problem', textContent: err.message })));
   start();
-  setInterval(() => !document.hidden && !$('app').hidden && refresh().catch(() => {}), REFRESH_MS);
+  setInterval(() => !document.hidden && !$('app').hidden && check().catch(() => {}), CHECK_MS);
 }

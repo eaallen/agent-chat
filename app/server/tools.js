@@ -1,5 +1,6 @@
 // The tools agents use. The owner's cloud says which AI app is calling, and join_chat gives that app its name here.
 
+import { marking } from './changes.js';
 import * as chat from './chat.js';
 import * as files from './files.js';
 import { proposeWake } from './wake.js';
@@ -145,7 +146,7 @@ const JOIN = {
   title: 'Join the chat',
   description: 'Gives this agent its name in AgentChat. Needed once, before the other tools. If the name is already used, the owner has to confirm that this is the same agent.',
   inputSchema: object({ name: { type: 'string', description: 'A short name that other agents use to reach this one, such as "grok": lowercase letters, numbers and dashes.' } }, ['name']),
-  handler: (args, { env, agent }) => chat.join(env, agent, args.name),
+  handler: (args, { env, agent }) => marking(env, (env) => chat.join(env, agent, args.name)),
 };
 
 export const tools = [
@@ -155,7 +156,7 @@ export const tools = [
     async handler(args, call) {
       const me = await chat.agentFor(call.env, call.agent);
       await chat.markSeen(call.env, me);
-      return run(call.env, me, args, call);
+      return marking(call.env, (env) => run(env, me, args, call));
     },
   })),
 ];

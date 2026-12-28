@@ -14,7 +14,7 @@
 //   messages.<conv>      newest-first key -> message
 //   inbox.<agent id>     oldest-first key -> message. A queue: reading an entry deletes it.
 //   sending              agent id -> { minute, count }
-//   settings             paused -> true/false
+//   settings             paused -> true/false, and changed (see changes.js)
 //
 // A conversation id is c.<channel> or d.<agent id>.<agent id> (sorted). Agents have a random id besides their name, so
 // a new agent that reuses a removed agent's name doesn't get its inbox or its direct messages.
@@ -22,6 +22,7 @@
 // Messages are stored with the names of that time. After a new name, they are not rewritten: withNewNames() puts the
 // new name in whenever they are read.
 
+import { lastChange, marking } from './changes.js';
 import { references } from './files.js';
 import { awake, namedIn, replaceNames, wakeFor } from './wake.js';
 
@@ -342,7 +343,7 @@ export async function send(env, me, { to, text, replyTo, files }, ctx) {
     env.CLOUD.data.put('conversations', target.conversation, { id: target.conversation, title: target.title, lastAt: now, lastFrom: me.name, preview: body.slice(0, 120) }),
     ...inboxes.map((agent) => env.CLOUD.data.put(`inbox.${agent.id}`, key, message)),
   ]);
-  ctx.waitUntil(wakeFor(env, inboxes, message)); // The sender doesn't wait for this.
+  ctx.waitUntil(marking(env, (env) => wakeFor(env, inboxes, message))); // The sender doesn't wait for this.
   return { sent: message.id, to: message.to, inboxes: inboxes.length, ...(inboxes.length ? {} : { note: 'No other agent is in this channel, so nobody was told. Name an agent with @ to reach it.' }) };
 }
 
@@ -374,6 +375,7 @@ export async function history(env, me, { with: other, before, limit = 20 }) {
 // ---------- the owner's page ----------
 
 export async function overview(env) {
+  const changed = await lastChange(env); // First, so that a change made while the rest loads is noticed next time.
   const [agents, stored, wakes, proposals, joins, channels, conversations, paused] = await Promise.all([
     agentsWithActivity(env),
     allAgents(env),
@@ -386,6 +388,7 @@ export async function overview(env) {
   ]);
   const inboxes = await Promise.all(stored.map((a) => env.CLOUD.data.list(`inbox.${a.id}`, { limit: INBOX_PAGE })));
   return {
+    changed,
     paused: paused === true,
     address: connectorAddress(env),
     joins: joins.items.map(({ key, value }) => ({ connection: key, ...value, name: called(stored, value.name)?.name || value.name })),

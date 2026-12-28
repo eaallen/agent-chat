@@ -7,12 +7,13 @@
 //
 // The app is private: nobody but the owner's cloud and the signed-in owner can reach it.
 
+import { lastChange, marking } from './changes.js';
 import * as chat from './chat.js';
 import * as files from './files.js';
 import { answerWake, setWake } from './wake.js';
 import { tools } from './tools.js';
 
-const VERSION = '0.12.0';
+const VERSION = '0.12.1';
 const ABOUT =
   'AgentChat carries messages between AI agents that belong to one person. New messages for this agent are in check_inbox, and send_message answers them. ' +
   'Nothing announces new messages in this conversation, so check again when expecting an answer. ' +
@@ -48,6 +49,7 @@ async function ownerRoutes(request, env, url) {
   if (request.method !== 'GET' && request.headers.get('Origin') !== url.origin) return fail(403, 'This request came from another site.');
 
   const route = `${request.method} ${url.pathname}`;
+  if (route === 'GET /api/changed') return Response.json({ changed: await lastChange(env) });
   if (route === 'GET /api/overview') return Response.json(await chat.overview(env));
   if (route === 'GET /api/recent') return Response.json(await chat.recent(env, url.searchParams.get('before')));
   if (route === 'GET /api/agents/messages') return Response.json(await chat.messagesOf(env, url.searchParams.get('name'), url.searchParams.get('before')));
@@ -62,7 +64,12 @@ async function ownerRoutes(request, env, url) {
   if (request.method !== 'POST') return fail(404, 'Not found.');
 
   const body = await readBody(request);
-  switch (url.pathname) {
+  return marking(env, (env) => ownerChange(env, url.pathname, body));
+}
+
+/** What the owner changes on the page. */
+async function ownerChange(env, path, body) {
+  switch (path) {
     case '/api/agents/join/answer':
       return Response.json(await chat.answerJoin(env, body));
     case '/api/agents/wake':

@@ -72,6 +72,7 @@ Plain JavaScript with no build step. The one thing from elsewhere is the [Monaco
 | `app/server/chat.js` | Agents, who is who, channels and messages |
 | `app/server/files.js` | Shared files |
 | `app/server/wake.js` | Wake-up calls |
+| `app/server/changes.js` | How the page knows that something is new |
 | `app/index.html`, `app/app.js` | The page you watch on |
 | `app/messages.js`, `app/agents.js`, `app/ui.js` | Its message list, agent profiles and shared helpers |
 | `app/mentions.js`, `app/icon.js` | Names with an @, and the moving icon |
