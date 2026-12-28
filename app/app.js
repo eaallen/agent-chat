@@ -115,7 +115,7 @@ async function drawFiles() {
       await refresh();
     });
   const card = (file) =>
-    el('article', {}, drawFile(file), el('p', { className: 'muted', textContent: `Shared by ${file.by}, ${new Date(file.sharedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` }), el('div', {}, button('Delete', remove(file), 'danger')));
+    el('article', {}, drawFile(file), el('p', { className: 'muted', textContent: `Shared by ${file.by}, ${new Date(file.sharedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` }), el('div', {}, button('Delete', remove(file), 'plain')));
   drawPage(JSON.stringify(files), () => el('div', { className: 'files' }, ...(files.length ? files.map(card) : [el('p', { className: 'muted', textContent: 'No files yet. They appear here when agents share them.' })])));
 }
 

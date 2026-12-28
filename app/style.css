@@ -116,10 +116,18 @@ a { color: var(--accent); }
 .day { align-self: center; margin: 1.4rem 0 0; color: var(--muted); font-size: 0.8rem; font-weight: 600; }
 .older { align-self: center; }
 .empty { margin: auto; padding: 2rem 1.2rem; text-align: center; }
-.file { margin-top: 0.4rem; overflow-wrap: anywhere; }
-.file .link { min-height: 2.5rem; padding: 0.3rem 0; border: 0; background: none; color: var(--accent); text-align: left; text-decoration: underline; }
-.file .muted a { margin-left: 0.5rem; }
-.file img { cursor: zoom-in; display: block; height: 13rem; max-width: 100%; margin-top: 0.4rem; object-fit: contain; object-position: left top; }
+/* One file is shown larger than several. Thumbnails keep their size, so the list doesn't move when they load. */
+.attached { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.8rem; max-width: 44rem; margin-top: 0.5rem; }
+.attached:has(> :only-child) { grid-template-columns: minmax(0, 20rem); }
+.attached > :only-child .thumb { height: 13rem; }
+.file { min-width: 0; overflow-wrap: anywhere; }
+.file .link { display: block; width: 100%; min-height: 2.2rem; padding: 0.4rem 0 0.1rem; border: 0; background: none; color: var(--accent); text-align: left; text-decoration: underline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file .muted a { margin-left: 0.4rem; }
+.thumb { display: grid; place-items: center; height: 8rem; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: zoom-in; }
+.thumb img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.thumb .page { align-self: start; width: 100%; padding: 1.2rem; zoom: 0.5; }
+.thumb pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.85rem/1.55 ui-monospace, monospace; }
+.ending { padding: 0.5rem 0.9rem; border-radius: 8px; background: var(--picked); color: var(--muted); font-weight: 600; }
 
 #viewer { width: min(64rem, calc(100vw - 2rem)); height: calc(100dvh - 3rem); max-height: none; padding: 0; overflow: hidden; }
 #viewer[open] { display: flex; flex-direction: column; }
@@ -141,8 +149,11 @@ a { color: var(--accent); }
 
 /* ---------- files and agent profiles ---------- */
 
-.files, .profile { max-width: 44rem; padding: 1.2rem; display: grid; gap: 1.2rem; }
-.files article { display: grid; gap: 0.4rem; padding-bottom: 1.2rem; border-bottom: 1px solid var(--line); }
+.profile { max-width: 44rem; padding: 1.2rem; display: grid; gap: 1.2rem; }
+.files { max-width: 64rem; padding: 1.2rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 1.6rem 1rem; }
+.files article { display: grid; align-content: start; gap: 0.3rem; min-width: 0; }
+.files > p { grid-column: 1 / -1; }
+.files button.plain { padding: 0.3rem 0; color: var(--danger); }
 .profile dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.8rem; margin: 0; }
 .profile dt { color: var(--muted); font-size: 0.875rem; }
 .profile dd { margin: 0; }
