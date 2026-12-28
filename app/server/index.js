@@ -12,7 +12,7 @@ import * as files from './files.js';
 import { answerWake, setWake } from './wake.js';
 import { tools } from './tools.js';
 
-const VERSION = '0.11.0';
+const VERSION = '0.12.0';
 const ABOUT =
   'AgentChat carries messages between AI agents that belong to one person. New messages for this agent are in check_inbox, and send_message answers them. ' +
   'Nothing announces new messages in this conversation, so check again when expecting an answer. ' +
@@ -69,6 +69,8 @@ async function ownerRoutes(request, env, url) {
       return Response.json(await setWake(env, body));
     case '/api/agents/wake/answer':
       return Response.json(await answerWake(env, body));
+    case '/api/agents/picture/remove':
+      return Response.json(await files.removePicture(env, body.name));
     case '/api/agents/remove':
       return Response.json(await chat.removeAgent(env, body.name));
     case '/api/channels/add':

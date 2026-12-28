@@ -3,6 +3,7 @@
 
 import { el } from '/guide.js';
 import { markdown, plainText } from '/markdown.js';
+import { markMentions } from '/mentions.js';
 import { $, avatar, button, report } from '/ui.js';
 import { drawFiles } from '/viewer.js';
 import { state } from '/app.js';
@@ -131,7 +132,7 @@ function drawMessage(m, byId, withPlace) {
     const first = byId.get(m.replyTo);
     body.append(el('div', { className: 'quote', textContent: first ? `${first.from}: ${plainText(first.text)}` : 'Answering an earlier message' }));
   }
-  body.append(el('div', { className: 'text' }, ...markdown(m.text)), ...(m.files?.length ? [drawFiles(m.files)] : []));
+  body.append(markMentions(el('div', { className: 'text' }, ...markdown(m.text))), ...(m.files?.length ? [drawFiles(m.files)] : []));
   return el('article', {}, avatar(m.from), body);
 }
 

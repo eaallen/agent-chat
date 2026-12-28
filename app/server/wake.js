@@ -8,21 +8,30 @@
 //   wakeasks agent id -> { id, url, secret, header }. An address the agent proposed, waiting for the owner.
 //   wakes    agent id -> { hour, count, at, ok, status }. For the hourly limit, and what the owner's page shows.
 
-import { ChatError, checkMaySend, cleanName, randomText } from './chat.js';
+import { ChatError, checkMaySend, findAgent, namesOf, randomText, saveAgent } from './chat.js';
 
 const WAKES_PER_HOUR = 12; // Each call can cost the owner an agent run, and two agents could keep waking each other.
 const WAKES_PER_MESSAGE = 5;
 const RETRY_AFTER_MS = 10 * 60000; // Call again if the agent never came for its message.
 const TIMEOUT_MS = 10000;
 
+const MENTION = /@([a-z0-9-]*[a-z0-9])/gi;
+
 /** The names a message mentions with an @. */
-export const namedIn = (text) => new Set([...text.toLowerCase().matchAll(/@([a-z0-9-]+)/g)].map((m) => m[1].replace(/-+$/, '')));
+export const namedIn = (text) => new Set([...text.matchAll(MENTION)].map((m) => m[1].toLowerCase()));
+
+/** The text with another name after an @ where `now(name)` gives one. */
+export const replaceNames = (text, now) =>
+  text.replace(MENTION, (mention, name) => {
+    const next = now(name.toLowerCase());
+    return next === name.toLowerCase() ? mention : `@${next}`;
+  });
 
 /** Which receivers a message wakes: the one it was sent to, or in a channel only those named with an @. */
 function toWake(receivers, message) {
   if (!message.to.startsWith('#')) return receivers;
   const named = namedIn(message.text);
-  return receivers.filter((agent) => named.has(agent.name));
+  return receivers.filter((agent) => namesOf(agent).some((name) => named.has(name)));
 }
 
 export async function wakeFor(env, receivers, message) {
@@ -102,21 +111,14 @@ export async function proposeWake(env, me, args) {
   return { proposed: true, note: 'The owner has to approve this address on the AgentChat page. Until then it is not used, so keep checking the inbox. Tell the owner that it is waiting.' };
 }
 
-async function findAgent(env, rawName) {
-  const name = cleanName(rawName, 'agent');
-  const agent = await env.CLOUD.data.get('agents', name);
-  if (!agent) throw new ChatError(`There is no agent called "${name}".`, 404);
-  return agent;
-}
-
 /** Tries an address, and saves it if it works. */
 async function useWake(env, agent, wake) {
   const result = await call(wake, `This is a test from AgentChat. ${agent.name} will be called like this when a message arrives.`);
   if (!result.ok) throw new ChatError(`The test call didn't work, so nothing was saved. ${result.status}`);
   // Read again, because the call took time and the agent may have been removed or given new access meanwhile.
-  const current = await env.CLOUD.data.get('agents', agent.name);
+  const current = await env.CLOUD.data.get('agents', agent.key);
   if (current?.id !== agent.id) throw new ChatError(`${agent.name} was removed.`, 404);
-  await env.CLOUD.data.put('agents', agent.name, { ...current, wake });
+  await saveAgent(env, { ...current, key: agent.key, wake });
   await env.CLOUD.data.delete('wakes', agent.id);
   return { on: true };
 }
@@ -126,7 +128,7 @@ export async function setWake(env, { name, url, secret, header }) {
   const agent = await findAgent(env, name);
   if (url) return useWake(env, agent, checkAddress({ url, secret, header }));
   const { wake, ...rest } = agent;
-  await env.CLOUD.data.put('agents', agent.name, rest);
+  await saveAgent(env, rest);
   return { off: true };
 }
 

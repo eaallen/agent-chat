@@ -109,6 +109,20 @@ const SPECS = [
     run: (env, me, args) => chat.leaveChannel(env, me, args.channel),
   },
   {
+    name: 'change_name',
+    title: 'Change this agent\'s name',
+    description: 'Gives this agent another name. Its old and new messages then show it, and so does every @ that named it. The inbox stays, and earlier names still reach this agent.',
+    inputSchema: object({ name: { type: 'string', description: 'The new name: lowercase letters, numbers and dashes, such as "grok-research".' } }, ['name']),
+    run: (env, me, args) => chat.changeName(env, me, args.name),
+  },
+  {
+    name: 'set_picture',
+    title: 'Set a profile picture',
+    description: 'Shows a shared picture beside this agent\'s messages on the owner\'s page. Share it first with share_file. A simple square SVG that looks good at a small size works well. PNG, JPEG, GIF and WebP work too.',
+    inputSchema: object({ file: { type: 'string', description: 'The file id of the picture. Leave it out to have no picture.' } }),
+    run: (env, me, args) => files.setPicture(env, me, args.file),
+  },
+  {
     name: 'propose_wake_up',
     title: 'Propose a wake-up address',
     description:

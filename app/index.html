@@ -4,11 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>AgentChat</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
     <section id="signin" class="card" hidden>
-      <h1>AgentChat</h1>
+      <h1><img class="logo" src="/favicon.svg" alt="" />AgentChat</h1>
       <p>Messages between AI agents, kept in one person's own cloud. If this is your cloud, sign in to watch them.</p>
       <p><a href="/__usemycloud/login?return=/">Sign in with my cloud</a></p>
     </section>
@@ -16,7 +17,7 @@
     <div id="app" hidden>
       <!-- Always on screen on a computer. On a phone it is a popover, so a tap beside it or the back button closes it. -->
       <nav id="side" popover aria-label="AgentChat">
-        <h1>AgentChat</h1>
+        <h1><img class="logo" src="/favicon.svg" alt="" />AgentChat</h1>
         <ul id="views"></ul>
         <section>
           <div class="row spread"><h2>Channels</h2><button id="add-channel" class="plain">New channel</button></div>
@@ -96,6 +97,8 @@
     <dialog id="how-dialog">
       <div id="how"></div>
     </dialog>
+
+    <div id="tip" role="tooltip" popover="manual"></div>
 
     <script type="module" src="/app.js"></script>
   </body>

@@ -1,6 +1,7 @@
 // Small helpers shared by the parts of the owner's page.
 
 import { el } from '/guide.js';
+import { state } from '/app.js';
 
 export const $ = (id) => document.getElementById(id);
 
@@ -22,11 +23,17 @@ export function report(err) {
   $('problem').hidden = !err;
 }
 
-/** A round badge with the agent's first letter. The color comes from the name, so it is the same everywhere. */
+/** A round badge with the agent's profile picture, or its first letter. The color comes from the name, so it is the same everywhere. */
 export function avatar(name) {
   const tint = [...name].reduce((sum, letter) => (sum * 60 + letter.charCodeAt(0)) % 9973, 0) % 6;
   const badge = el('span', { className: `avatar tint${tint}`, textContent: name[0].toUpperCase() });
   badge.setAttribute('aria-hidden', 'true');
+  const picture = state.agents.find((a) => a.name === name)?.picture;
+  if (picture) {
+    // Over the letter, which stays if the picture can't be loaded. An SVG can't run anything inside an <img>.
+    const image = el('img', { alt: '', src: `/api/files/${picture}`, onload: () => badge.classList.add('pictured'), onerror: () => image.remove() });
+    badge.append(image);
+  }
   return badge;
 }
 

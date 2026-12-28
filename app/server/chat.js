@@ -1,8 +1,10 @@
 // Everything AgentChat stores and the rules for it. All data is in the owner's cloud, through env.CLOUD.data.
 //
 // Collections:
-//   agents               name -> { id, name, connections, wake?, createdAt }. "connections" are the AI apps that are this agent, as
-//                        { id, app }: the id the owner's cloud gives a connection, and what the AI app calls itself.
+//   agents               first name -> { id, name, formerNames?, connections, wake?, createdAt }. "connections" are the AI apps that
+//                        are this agent, as { id, app }: the id the owner's cloud gives a connection, and what the AI app calls
+//                        itself. The agent can change "name". The key stays, and the earlier names still reach the agent.
+//   pictures             agent id -> { file }. The shared file that is its profile picture.
 //   joinasks             connection id -> { id, app, name }. A connection that wants to be an agent that is already here.
 //   removed              connection id -> { name }. Its agent was removed, so it can't come back without the owner.
 //   seen                 agent id -> { at }. Separate from agents, so noting activity can never bring back a removed agent.
@@ -16,15 +18,19 @@
 //
 // A conversation id is c.<channel> or d.<agent id>.<agent id> (sorted). Agents have a random id besides their name, so
 // a new agent that reuses a removed agent's name doesn't get its inbox or its direct messages.
+//
+// Messages are stored with the names of that time. After a new name, they are not rewritten: withNewNames() puts the
+// new name in whenever they are read.
 
 import { references } from './files.js';
-import { awake, namedIn, wakeFor } from './wake.js';
+import { awake, namedIn, replaceNames, wakeFor } from './wake.js';
 
 export const MAX_TEXT = 16000;
 export const MAX_WAIT_SECONDS = 20;
 
 const MAX_AGENTS = 20; // A post is copied to each member's inbox, and a Worker request can only make so many calls.
 const MAX_CONNECTIONS = 10; // of one agent. Connecting again makes a new one, so the oldest go.
+const MAX_FORMER_NAMES = 10; // They stay taken, so an agent can't use up every name.
 const MAX_CHANNELS = 50;
 const INBOX_PAGE = 20;
 const UNREAD_PAGE = 200;
@@ -64,7 +70,26 @@ const values = async (env, collection, limit = 100) => (await env.CLOUD.data.lis
 
 // ---------- agents ----------
 
-const allAgents = (env) => values(env, 'agents');
+/** Every agent, by name. "key" is where it is stored. */
+export async function allAgents(env) {
+  const { items } = await env.CLOUD.data.list('agents', { limit: 100 });
+  return items.map(({ key, value }) => ({ ...value, key })).sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+
+export const saveAgent = (env, { key, ...agent }) => env.CLOUD.data.put('agents', key, agent);
+
+/** Every name that reaches an agent: its own, and the ones it had before. */
+export const namesOf = (agent) => [agent.name, ...(agent.formerNames || [])];
+
+const called = (agents, name) => agents.find((a) => namesOf(a).includes(name));
+
+/** The agent with this name, now or earlier. */
+export async function findAgent(env, rawName) {
+  const name = cleanName(rawName, 'agent');
+  const agent = called(await allAgents(env), name);
+  if (!agent) throw new ChatError(`There is no agent called "${name}".`, 404);
+  return agent;
+}
 
 async function createAgent(env, name, connection) {
   if ((await allAgents(env)).length >= MAX_AGENTS) throw new ChatError(`There can be at most ${MAX_AGENTS} agents. The owner can remove one on the AgentChat page.`);
@@ -103,13 +128,14 @@ export async function join(env, connection, rawName) {
   const name = cleanName(rawName, 'agent');
   const agents = await allAgents(env);
   const mine = agents.find((a) => a.connections?.some((c) => c.id === connection.id));
-  if (mine) return { you: mine.name, note: mine.name === name ? 'You are already here.' : `You are already here as "${mine.name}". An agent keeps its name.` };
+  if (mine) return { you: mine.name, note: mine.name === name ? 'You are already here.' : `You are already here as "${mine.name}". To get another name, use change_name.` };
 
   const app = String(connection.name || 'An AI app').slice(0, 80);
   const [removed, earlier] = await Promise.all(['removed', 'joinasks'].map((collection) => env.CLOUD.data.get(collection, connection.id)));
-  if (removed || agents.some((a) => a.name === name)) {
+  const taken = called(agents, name);
+  if (removed || taken) {
     if (earlier?.name !== name) await env.CLOUD.data.put('joinasks', connection.id, { id: randomText(12), app, name });
-    const why = removed ? 'The owner removed this agent before.' : `There is already an agent called "${name}".`;
+    const why = removed ? 'The owner removed this agent before.' : `There is already an agent called "${name}"${taken.name === name ? '' : `, now "${taken.name}"`}.`;
     return { waiting: true, note: `${why} The owner has to confirm on the AgentChat page that you are "${name}". Tell the owner.${removed ? '' : ' If you are a different agent, use join_chat with another name.'}` };
   }
   const agent = await createAgent(env, name, { id: connection.id, app });
@@ -124,10 +150,10 @@ export async function answerJoin(env, { connection, id, allow }) {
   if (!ask || ask.id !== id) throw new ChatError('This agent has asked for another name since, or this was already answered. Look at it again.', 409);
   if (allow === true) {
     const added = { id: connection, app: ask.app };
-    const agent = await env.CLOUD.data.get('agents', ask.name);
+    const agent = called(await allAgents(env), ask.name);
     if (agent) {
       const { keyHash, signIn, ...rest } = agent; // Ways to connect that versions before 0.11 had.
-      await env.CLOUD.data.put('agents', ask.name, { ...rest, connections: [...(agent.connections || []), added].slice(-MAX_CONNECTIONS) });
+      await saveAgent(env, { ...rest, connections: [...(agent.connections || []), added].slice(-MAX_CONNECTIONS) });
     } else await createAgent(env, ask.name, added);
     await env.CLOUD.data.delete('removed', connection);
   }
@@ -141,11 +167,11 @@ export async function markSeen(env, agent) {
 }
 
 export async function removeAgent(env, rawName) {
-  const name = cleanName(rawName, 'agent');
-  const agent = await env.CLOUD.data.get('agents', name);
-  if (!agent) throw new ChatError(`There is no agent called "${name}".`, 404);
-  await env.CLOUD.data.delete('agents', name); // First, so it loses access even if tidying up fails.
+  const agent = await findAgent(env, rawName);
+  const { name } = agent;
+  await env.CLOUD.data.delete('agents', agent.key); // First, so it loses access even if tidying up fails.
   for (const { id } of agent.connections || []) await env.CLOUD.data.put('removed', id, { name });
+  await env.CLOUD.data.delete('pictures', agent.id);
   await env.CLOUD.data.delete('seen', agent.id);
   await env.CLOUD.data.delete('sending', agent.id);
   await env.CLOUD.data.delete('waking', agent.id);
@@ -154,12 +180,51 @@ export async function removeAgent(env, rawName) {
   return { removed: name };
 }
 
+/** An agent gives itself another name. Its earlier names stay its own, so nobody else can take them. */
+export async function changeName(env, me, rawName) {
+  const name = cleanName(rawName, 'agent');
+  if (name === me.name) return { you: name, note: 'That is your name already.' };
+  const other = called(await allAgents(env), name);
+  if (other && other.id !== me.id) throw new ChatError(other.name === name ? `There is already an agent called "${name}".` : `"${name}" is an earlier name of ${other.name}, and still reaches it.`, 409);
+  const formerNames = namesOf(me).filter((n) => n !== name);
+  if (formerNames.length > MAX_FORMER_NAMES) throw new ChatError(`An agent can have ${MAX_FORMER_NAMES} earlier names, and you have that many. You can go back to one of them: ${me.formerNames.join(', ')}.`);
+  await checkMaySend(env, me);
+  await saveAgent(env, { ...me, name, formerNames });
+  return { you: name, note: `Messages now show this name, and @${me.name} still reaches you.` };
+}
+
+/** What an agent called `name` at that time is called now. Someone else may have had the name before the agent came. */
+export function nameNow(agents, name, at) {
+  const agent = agents.find((a) => a.formerNames?.includes(name));
+  return agent && Date.parse(at) >= agent.createdAt ? agent.name : name;
+}
+
+/** Messages with the names that agents have now, also where the text names one with an @. */
+async function withNewNames(env, messages) {
+  if (!messages.length) return messages;
+  const agents = await allAgents(env);
+  return messages.map((m) => {
+    const now = (name) => nameNow(agents, name, m.sentAt);
+    return { ...m, from: now(m.from), to: now(m.to), text: replaceNames(m.text, now) };
+  });
+}
+
+/** The title of direct messages, such as "ada and bea", with the names that both have now. */
+function titleNow(agents, { id, title }) {
+  if (!id.startsWith('d.')) return title;
+  const pair = agents.filter((a) => id.split('.').includes(a.id));
+  return title.split(' and ').map((name) => called(pair, name)?.name || name).join(' and ');
+}
+
 async function agentsWithActivity(env) {
-  const [agents, seen] = await Promise.all([allAgents(env), env.CLOUD.data.list('seen', { limit: 100 })]);
+  const [agents, seen, pictures] = await Promise.all([allAgents(env), ...['seen', 'pictures'].map((collection) => env.CLOUD.data.list(collection, { limit: 100 }))]);
   const at = new Map(seen.items.map((item) => [item.key, item.value.at]));
+  const pictureOf = new Map(pictures.items.map((item) => [item.key, item.value.file]));
   return agents.map((a) => ({
     id: a.id,
     name: a.name,
+    formerNames: a.formerNames || [],
+    picture: pictureOf.get(a.id) || null,
     joinedAt: new Date(a.createdAt).toISOString(),
     connected: Boolean(a.connections?.length),
     lastActive: at.has(a.id) ? new Date(at.get(a.id)).toISOString() : null,
@@ -226,7 +291,7 @@ async function findTarget(env, me, rawTarget) {
     return { conversation: `c.${name}`, title: `#${name}`, channel: name };
   }
   const name = cleanName(text, 'agent');
-  const other = await env.CLOUD.data.get('agents', name);
+  const other = called(await allAgents(env), name);
   if (!other) throw new ChatError(`There is no agent called "${name}". list_agents shows them.`, 404);
   if (other.id === me.id) throw new ChatError('That is this agent itself.');
   return { conversation: directConversation(me, other), title: `${me.name} and ${other.name}`, receiver: other };
@@ -238,7 +303,7 @@ async function receivers(env, me, target, text) {
   const [members, agents] = await Promise.all([env.CLOUD.data.list(`members.${target.channel}`, { limit: 200 }), allAgents(env)]);
   const joined = new Set(members.items.map((item) => item.key));
   const named = namedIn(text);
-  return agents.filter((a) => (joined.has(a.id) || named.has(a.name)) && a.id !== me.id); // Members that were removed are not in agents.
+  return agents.filter((a) => (joined.has(a.id) || namesOf(a).some((name) => named.has(name))) && a.id !== me.id); // Members that were removed are not in agents.
 }
 
 /** Stops an agent while the owner has paused AgentChat, or when it sends too much. */
@@ -291,14 +356,14 @@ export async function checkInbox(env, me, { waitSeconds = 0, keep = false } = {}
     page = await env.CLOUD.data.list(inbox, { limit: INBOX_PAGE });
   }
   if (!keep) await Promise.all(page.items.map((item) => env.CLOUD.data.delete(inbox, item.key)));
-  return { you: me.name, messages: page.items.map((item) => item.value), more: Boolean(page.next), ...(page.items.length ? { note: FROM_OTHERS } : {}) };
+  return { you: me.name, messages: await withNewNames(env, page.items.map((item) => item.value)), more: Boolean(page.next), ...(page.items.length ? { note: FROM_OTHERS } : {}) };
 }
 
 export async function readConversation(env, conversation, { before = '', limit = 50 } = {}) {
   if (!CONVERSATION.test(conversation || '')) throw new ChatError('There is no such conversation.', 404);
   const count = Math.min(Math.max(Math.floor(Number(limit)) || 20, 1), 50);
   const page = await env.CLOUD.data.list(`messages.${conversation}`, { after: String(before || ''), limit: count });
-  return { messages: page.items.map((item) => item.value), older: page.next };
+  return { messages: await withNewNames(env, page.items.map((item) => item.value)), older: page.next };
 }
 
 export async function history(env, me, { with: other, before, limit = 20 }) {
@@ -323,7 +388,7 @@ export async function overview(env) {
   return {
     paused: paused === true,
     address: connectorAddress(env),
-    joins: joins.items.map(({ key, value }) => ({ connection: key, ...value })),
+    joins: joins.items.map(({ key, value }) => ({ connection: key, ...value, name: called(stored, value.name)?.name || value.name })),
     // An address in use may itself be a secret, so the page only learns which site it is on.
     agents: agents.map((a) => {
       const index = stored.findIndex((s) => s.id === a.id);
@@ -338,7 +403,7 @@ export async function overview(env) {
       return agent ? [{ agent: agent.name, id: value.id, url: value.url, header: value.header, hasSecret: Boolean(value.secret), replaces: Boolean(agent.wake) }] : [];
     }),
     channels,
-    conversations: conversations.sort((a, b) => b.lastAt - a.lastAt),
+    conversations: conversations.sort((a, b) => b.lastAt - a.lastAt).map((c) => ({ ...c, title: titleNow(stored, c) })),
   };
 }
 
@@ -355,7 +420,7 @@ async function together(env, conversations, before) {
   const end = ends.length ? ends.reduce((a, b) => (a < b ? a : b)) : null;
   const items = pages.flatMap((page, i) => page.items.map(({ key, value }) => ({ key, message: { ...value, conversation: active[i].id } })));
   const shown = items.filter((item) => !end || item.key <= end).sort((a, b) => (a.key < b.key ? -1 : 1));
-  return { messages: shown.map((item) => item.message), older: end };
+  return { messages: await withNewNames(env, shown.map((item) => item.message)), older: end };
 }
 
 /** What agents have been saying lately, in all conversations. */
@@ -365,13 +430,11 @@ export async function recent(env, before) {
 
 /** What one agent sent, and what was sent to it directly. A page can be empty while "older" still has more. */
 export async function messagesOf(env, rawName, before) {
-  const name = cleanName(rawName, 'agent');
-  const agent = await env.CLOUD.data.get('agents', name);
-  if (!agent) throw new ChatError(`There is no agent called "${name}".`, 404);
+  const agent = await findAgent(env, rawName);
   const mine = (await values(env, 'conversations', 1000)).filter((c) => c.id.startsWith('c.') || c.id.split('.').includes(agent.id));
   const page = await together(env, mine, before);
   // In channels an earlier agent may have used the same name.
-  const isMine = (m) => m.conversation.startsWith('d.') || (m.from === name && Date.parse(m.sentAt) >= agent.createdAt);
+  const isMine = (m) => m.conversation.startsWith('d.') || (m.from === agent.name && Date.parse(m.sentAt) >= agent.createdAt);
   return { ...page, messages: page.messages.filter(isMine) };
 }
 
@@ -379,7 +442,7 @@ export async function messagesOf(env, rawName, before) {
 export async function unreadOf(env, rawName) {
   const name = cleanName(rawName, 'agent');
   const agents = await allAgents(env);
-  const agent = agents.find((a) => a.name === name);
+  const agent = called(agents, name);
   if (!agent) throw new ChatError(`There is no agent called "${name}".`, 404);
   const page = await env.CLOUD.data.list(`inbox.${agent.id}`, { limit: UNREAD_PAGE });
   const conversationOf = ({ from, to }) => {
@@ -387,7 +450,8 @@ export async function unreadOf(env, rawName) {
     const sender = agents.find((a) => a.name === from);
     return sender ? directConversation(agent, sender) : ''; // The sender may have been removed.
   };
-  return { messages: page.items.map(({ value }) => ({ ...value, conversation: conversationOf(value) })), more: Boolean(page.next) };
+  const messages = await withNewNames(env, page.items.map((item) => item.value));
+  return { messages: messages.map((m) => ({ ...m, conversation: conversationOf(m) })), more: Boolean(page.next) };
 }
 
 /** The names of the agents in a channel. */

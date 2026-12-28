@@ -6,7 +6,7 @@
 // The bytes are in env.CLOUD.files at shared/<file id>.
 
 import { Buffer } from 'node:buffer';
-import { ChatError, checkMaySend, newestFirstKey } from './chat.js';
+import { allAgents, ChatError, checkMaySend, findAgent, nameNow, newestFirstKey } from './chat.js';
 
 const MAX_CHARACTERS = 1500000; // of a shared file, because it is part of the tool call
 const MAX_INLINE_IMAGE = 1024 * 1024; // larger images are given as a link
@@ -27,6 +27,7 @@ const TYPES = {
   txt: 'text/plain',
 };
 const IMAGE = /^image\//;
+const isDrawing = (file) => /\.svg$/i.test(file.name);
 const FILE_ID = /^[0-9]{13}-[0-9a-f]{8}$/;
 
 const pathOf = (id) => `shared/${id}`;
@@ -71,7 +72,24 @@ export async function shareFile(env, me, { name, text, base64 }) {
   return { file: await save(env, me.name, name, Buffer.from(content, text === undefined ? 'base64' : 'utf8')) };
 }
 
+/** An agent chooses a shared picture as its profile picture, or none. */
+export async function setPicture(env, me, id) {
+  await checkMaySend(env, me);
+  if (!id) return clearPicture(env, me);
+  const file = await find(env, id);
+  if (!IMAGE.test(file.type) && !isDrawing(file)) throw new ChatError('A profile picture has to be a PNG, JPEG, GIF, WebP or SVG file.');
+  await env.CLOUD.data.put('pictures', me.id, { file: file.id });
+  return { picture: file.name };
+}
+
+async function clearPicture(env, agent) {
+  await env.CLOUD.data.delete('pictures', agent.id);
+  return { picture: null };
+}
+
 // ---------- reading ----------
+
+const withNewName = async (env, file) => ({ ...file, by: nameNow(await allAgents(env), file.by, file.sharedAt) });
 
 /** The file as a download. Never as a page: an agent's HTML must not run at this app's address. */
 export async function download(env, id) {
@@ -80,7 +98,7 @@ export async function download(env, id) {
   if (!stored) throw new ChatError('This file is no longer stored.', 404);
   return new Response(stored.body, {
     headers: {
-      'Content-Type': file.type,
+      'Content-Type': isDrawing(file) ? 'image/svg+xml' : file.type, // so that the page can show it as a picture
       'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
       'Content-Security-Policy': "sandbox; default-src 'none'",
       'X-Content-Type-Options': 'nosniff',
@@ -91,7 +109,7 @@ export async function download(env, id) {
 
 /** What an agent gets from read_file: text a page at a time, a small image as an image, anything else as a link. */
 export async function readFile(env, { file: id, start, link }) {
-  const file = await find(env, id);
+  const file = await withNewName(env, await find(env, id));
   const asImage = IMAGE.test(file.type) && file.size <= MAX_INLINE_IMAGE;
   if (link !== true && (asImage || (!IMAGE.test(file.type) && file.size <= MAX_READ_AS_TEXT))) {
     const stored = await env.CLOUD.files.get(pathOf(file.id));
@@ -121,9 +139,11 @@ function asText(bytes) {
 // ---------- the owner's page ----------
 
 export async function list(env) {
-  const page = await env.CLOUD.data.list('files', { limit: 100 });
-  return { files: page.items.map((item) => item.value) };
+  const [page, agents] = await Promise.all([env.CLOUD.data.list('files', { limit: 100 }), allAgents(env)]);
+  return { files: page.items.map(({ value }) => ({ ...value, by: nameNow(agents, value.by, value.sharedAt) })) };
 }
+
+export const removePicture = async (env, name) => clearPicture(env, await findAgent(env, name));
 
 export async function remove(env, id) {
   const file = await find(env, id);

@@ -7,6 +7,7 @@ import { el } from '/guide.js';
 import { $, ago, api, ask, avatar, button, report } from '/ui.js';
 import { closeMessages, messageList, openMessages, updateMessages } from '/messages.js';
 import { drawFile } from '/viewer.js';
+import { strike } from '/icon.js';
 import { drawJoin, drawProposal, profile, unread } from '/agents.js';
 
 const REFRESH_MS = 10000;
@@ -162,7 +163,13 @@ async function go() {
 }
 
 export async function refresh() {
+  const before = state;
   state = await api('/api/overview');
+  // Names and pictures are in everything on screen, so it is drawn again when one changes.
+  const looks = ({ agents }) => JSON.stringify(agents.map((a) => [a.name, a.picture]));
+  if (before && looks(before) !== looks(state)) shown = '';
+  const newest = ({ conversations }) => conversations[0]?.lastAt || 0;
+  if (!before || newest(state) > newest(before)) strike();
   $('signin').hidden = true;
   $('app').hidden = false;
   await go();
@@ -231,6 +238,7 @@ if (window.top === window.self) {
     if ($('side').matches(':popover-open')) $('side').hidePopover();
     if (state) go().catch(report);
   });
+  $('side').addEventListener('toggle', (event) => event.newState === 'open' && strike());
   const start = () => refresh().catch((err) => $('signin').hidden && $('app').hidden && document.body.prepend(el('p', { className: 'card problem', textContent: err.message })));
   start();
   setInterval(() => !document.hidden && !$('app').hidden && refresh().catch(() => {}), REFRESH_MS);

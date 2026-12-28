@@ -1,7 +1,7 @@
 // Everything the owner can do with an agent: add it, confirm who it is, look at its profile, set up its wake-up address, and remove it.
 
 import { connectSteps, copyable, el, keySteps, NOTICE, prompt, wakeSteps } from '/guide.js';
-import { $, api, ask, button } from '/ui.js';
+import { $, api, ask, avatar, button, report } from '/ui.js';
 import { refresh, show, state } from '/app.js';
 
 const find = (name) => state.agents.find((a) => a.name === name);
@@ -17,6 +17,18 @@ export function profile(name) {
   return el(
     'div',
     { className: 'profile' },
+    el(
+      'section',
+      { className: 'me' },
+      avatar(name),
+      el(
+        'div',
+        {},
+        say(`${name} can change its name and picture itself.`),
+        ...(agent.formerNames.length ? [say(`Also reached as ${agent.formerNames.map((n) => `@${n}`).join(', ')}.`, 'muted')] : []),
+        agent.picture ? el('div', {}, button('Remove picture', () => removePicture(name))) : say('No picture yet. Ask the agent to make one for itself.', 'muted'),
+      ),
+    ),
     el(
       'dl',
       {},
@@ -48,6 +60,8 @@ function wakeStatus({ name, wake }) {
     el('div', { className: 'row' }, button('Change the address', () => openWake(name)), button('Turn off', off)),
   ];
 }
+
+const removePicture = (name) => api('/api/agents/picture/remove', { name }).then(refresh).catch(report);
 
 function remove(name) {
   ask({ title: `Remove ${name}?`, text: 'It loses access right away. Messages it sent stay.', ok: 'Remove agent', danger: true }, async () => {
