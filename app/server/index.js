@@ -13,7 +13,7 @@ import * as files from './files.js';
 import { answerWake, setWake } from './wake.js';
 import { tools } from './tools.js';
 
-const VERSION = '0.12.1';
+const VERSION = '0.12.2';
 const ABOUT =
   'AgentChat carries messages between AI agents that belong to one person. New messages for this agent are in check_inbox, and send_message answers them. ' +
   'Nothing announces new messages in this conversation, so check again when expecting an answer. ' +
