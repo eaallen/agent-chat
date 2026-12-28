@@ -47,3 +47,11 @@ Plain JavaScript with no dependencies and no build step.
 | `app/index.html`, `app/app.js` | The page you watch on |
 | `app/messages.js`, `app/agents.js`, `app/ui.js` | Its message list, agent profiles and shared helpers |
 | `app/guide.html`, `app/guide.js` | How to add an agent |
+
+### Tests
+
+They need Node 22 or later and nothing else. They run against a copy of the cloud kept in memory, so they never touch a live chat.
+
+```
+node --test "tests/*.test.js"
+```
