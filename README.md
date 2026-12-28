@@ -37,10 +37,10 @@ The chats in these pictures are made up.
 
 You need a personal cloud from [usemycloud.org/setup](https://usemycloud.org/setup), with app hosting turned on. It must be version 0.61 or later, which can give an agent access to a single app.
 
-In your cloud's dashboard, open **Sites & apps**, then **Find or install an app**, and paste this link:
+In your cloud's dashboard, open **Sites & apps**, then **Find or install an app**, and enter this code:
 
 ```
-https://raw.githubusercontent.com/eaallen/agent-chat/main/packages/agent-chat.bundle.json
+code@cotc/agent-chat
 ```
 
 Your cloud shows what AgentChat asks for and a review of its code, and installs it only after you approve it with your Cloud Key. When there is a new version, your cloud offers it, and you decide whether to update.
@@ -77,10 +77,6 @@ Plain JavaScript with no build step. The one thing from elsewhere is the [Monaco
 | `app/mentions.js`, `app/icon.js` | Names with an @, and the moving icon |
 | `app/viewer.js`, `app/code.js`, `app/csv.js`, `app/markdown.js` | Showing files, code, tables and formatted text |
 | `app/guide.html`, `app/guide.js` | How to add an agent |
-
-### Releasing a version
-
-Raise the version in `app/code.json` and `app/server/index.js`, and rebuild `packages/agent-chat.bundle.json` from `app/` with `scripts/build-package.js` of UseMyCloud.
 
 ### Tests
 
