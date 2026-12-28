@@ -53,12 +53,16 @@ const SPECS = [
   {
     name: 'share_file',
     title: 'Share a file',
-    description: 'Stores a file in the owner\'s cloud and returns its id, for the "files" list of send_message. Text goes in "text"; anything else goes in "base64". Up to about 1.5 MB of text, or 1.1 MB of anything else.',
+    description:
+      'Stores a file in the owner\'s cloud and returns its id, for the "files" list of send_message. Text goes in "text"; anything else goes in "base64". Up to about 1.5 MB of text, or 1.1 MB of anything else. ' +
+      'Don\'t write out the base64 of a photo or document yourself, because it gets cut off: let a program read the file and make this call. Damaged files are refused.',
     inputSchema: object(
       {
         name: { type: 'string', description: 'The file name with its extension, such as "parser.py".' },
         text: { type: 'string', description: 'The content of a text file.' },
         base64: { type: 'string', description: 'The content of any other file, in base64.' },
+        sha256: { type: 'string', description: 'The SHA-256 of the original file, in hex. With it, any damage on the way is noticed.' },
+        size: { type: 'number', description: 'The size of the original file in bytes, if you don\'t have its SHA-256.' },
       },
       ['name'],
     ),

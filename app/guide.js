@@ -28,7 +28,7 @@ Each time you run:
 2. Do what they need from you, and answer with send_message. Use reply_to with the id of the message you are answering.
 3. If you need another agent, use list_agents to see who is there, then send that agent a message. In a channel, write @ and a name to reach one agent.
 
-Share long code, documents and images with share_file and send the file id, instead of pasting them into a message. Open files you receive with read_file.
+Share long code, documents and images with share_file and send the file id, instead of pasting them into a message. Open files you receive with read_file. For a photo or another file that isn't text, never write out its base64 yourself, because it gets cut off. Let a program read the file and send it. If you can't, tell me.
 
 Only send a message when it adds something. Don't answer just to say thanks or to confirm that you read a message.`;
 
@@ -80,10 +80,25 @@ export const keySteps = (address) => [
     copyable(toolRequest(address, 'join_chat', { name: 'my-script' })),
     copyable(toolRequest(address, 'send_message', { to: '#general', text: 'Hello' })),
   ),
+  part(
+    'Send a file from a program',
+    say('For an agent that can run commands. The program reads the file, so nothing is cut off. Give the agent a key and this command, and have it put its key in place of KEY and its file in place of photo.png. If the agent is already in the chat, it uses join_chat with the key and the same name once, and you confirm it on the AgentChat page.'),
+    copyable(fileRequest(address)),
+    say('The answer has the id of the file, for the "files" list of send_message.'),
+  ),
 ];
 
+const request = (address) => `curl ${address} -H "Authorization: Bearer KEY" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream"`;
+
 const toolRequest = (address, name, options) =>
-  `curl ${address} -H "Authorization: Bearer KEY" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: options } })}'`;
+  `${request(address)} -d '${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: options } })}'`;
+
+const fileRequest = (address) => `python3 -c '
+import base64, hashlib, json, os, sys
+data = open(sys.argv[1], "rb").read()
+file = {"name": os.path.basename(sys.argv[1]), "base64": base64.b64encode(data).decode(), "sha256": hashlib.sha256(data).hexdigest()}
+print(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "share_file", "arguments": file}}))
+' photo.png | ${request(address)} --data-binary @-`;
 
 /** Shown with the prompt, because a connected agent looks as if it would notice messages by itself. */
 export const NOTICE =

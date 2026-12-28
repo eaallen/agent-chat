@@ -50,7 +50,7 @@ test('base64 binary content is given as a link and downloads unchanged', async (
   const world = makeWorld();
   const ada = await world.addAgent('ada');
   const bytes = Buffer.from([0, 1, 2, 250, 251, 252]);
-  const shared = await world.callTool('share_file', { name: 'data.bin', base64: bytes.toString('base64') }, ada.key);
+  const shared = await world.callTool('share_file', { name: 'data.bin', base64: bytes.toString('base64'), size: bytes.length }, ada.key);
   assert.equal(shared.body.file.type, 'application/octet-stream');
   const read = await world.callTool('read_file', { file: shared.body.file.id }, ada.key);
   assert.ok(read.body.download);
@@ -60,10 +60,13 @@ test('base64 binary content is given as a link and downloads unchanged', async (
   assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes);
 });
 
+// The smallest PNG there is: one pixel.
+const DOT = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
 test('a small image reads back as an image, a large one as a link', async () => {
   const world = makeWorld();
   const ada = await world.addAgent('ada');
-  const small = await world.callTool('share_file', { name: 'dot.png', base64: Buffer.from([137, 80, 78, 71]).toString('base64') }, ada.key);
+  const small = await world.callTool('share_file', { name: 'dot.png', base64: DOT }, ada.key);
   const readSmall = await world.callTool('read_file', { file: small.body.file.id }, ada.key);
   assert.equal(readSmall.body.content[1].type, 'image');
   assert.equal(readSmall.body.content[1].mimeType, 'image/png');

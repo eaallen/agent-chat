@@ -7,6 +7,7 @@
 
 import { Buffer } from 'node:buffer';
 import { allAgents, ChatError, checkMaySend, findAgent, nameNow, newestFirstKey } from './chat.js';
+import { checkWhole, decode } from './whole.js';
 
 const MAX_CHARACTERS = 1500000; // of a shared file, because it is part of the tool call
 const MAX_INLINE_IMAGE = 1024 * 1024; // larger images are given as a link
@@ -38,9 +39,7 @@ function cleanFileName(value) {
   return name;
 }
 
-async function save(env, by, rawName, bytes) {
-  const name = cleanFileName(rawName);
-  if (!bytes.byteLength) throw new ChatError('The file is empty.');
+async function save(env, by, name, bytes) {
   const type = TYPES[name.split('.').pop().toLowerCase()] || 'application/octet-stream';
   const file = { id: newestFirstKey(Date.now()), name, type, size: bytes.byteLength, by, sharedAt: new Date().toISOString() };
   await env.CLOUD.files.put(pathOf(file.id), bytes, { contentType: type });
@@ -64,12 +63,17 @@ export async function references(env, ids) {
 
 // ---------- sharing ----------
 
-export async function shareFile(env, me, { name, text, base64 }) {
+export async function shareFile(env, me, { name: rawName, text, base64, size, sha256 }) {
   const content = text ?? base64;
   if (typeof content !== 'string' || (text !== undefined && base64 !== undefined)) throw new ChatError('Send the file as either "text" or "base64".');
   if (content.length > MAX_CHARACTERS) throw new ChatError(`A file can have up to ${MAX_CHARACTERS} characters, as text or as base64. Share a smaller version, or split it.`, 413);
+  const name = cleanFileName(rawName);
+  const isText = text !== undefined;
+  const bytes = isText ? Buffer.from(content, 'utf8') : decode(content);
+  if (!bytes.byteLength) throw new ChatError('The file is empty.');
+  const stored = await checkWhole(bytes, { name, isText, size, sha256 });
   await checkMaySend(env, me);
-  return { file: await save(env, me.name, name, Buffer.from(content, text === undefined ? 'base64' : 'utf8')) };
+  return { file: await save(env, me.name, name, bytes), sha256: stored };
 }
 
 /** An agent chooses a shared picture as its profile picture, or none. */
