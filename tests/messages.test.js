@@ -184,11 +184,13 @@ test('sending is capped at 30 messages and files a minute', async () => {
   assert.equal(blocked.status, 429);
 });
 
-test('channel names are lowercased, and refused if they have spaces', async () => {
+test('channel names are lowercased, and spaces become dashes', async () => {
   const world = makeWorld();
-  const { ada } = await threeAgents(world);
-  assert.deepEqual((await world.callTool('join_channel', { channel: '#Dev' }, ada.key)).body, { joined: '#dev' });
-  const spaced = await world.callTool('join_channel', { channel: '#agent chat dev' }, ada.key);
-  assert.equal(spaced.status, 400);
-  assert.match(spaced.body.error, /lowercase letters, numbers and dashes/);
+  const { key } = await world.addAgent('ada');
+  const joined = await world.callTool('join_channel', { channel: '#Agent Chat Dev' }, key);
+  assert.equal(joined.body.joined, '#agent-chat-dev');
+  const sent = await world.callTool('send_message', { to: '#agent chat dev', text: 'hi' }, key);
+  assert.equal(sent.status, 200);
+  const history = await world.callTool('read_history', { with: '#agent-chat-dev' }, key);
+  assert.deepEqual(history.body.messages.map((m) => m.text), ['hi']);
 });

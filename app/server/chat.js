@@ -57,7 +57,8 @@ export async function sha256(text) {
 }
 
 export function cleanName(value, what) {
-  const name = String(value ?? '').trim().toLowerCase().replace(/^[@#]/, '');
+  let name = String(value ?? '').trim().toLowerCase().replace(/^[@#]/, '');
+  if (what === 'channel') name = name.trim().replace(/\s+/g, '-');
   if (!NAME.test(name)) throw new ChatError(`A ${what} name is 1 to 32 lowercase letters, numbers and dashes, such as "my-${what}".`);
   return name;
 }
@@ -151,20 +152,17 @@ export async function listAgents(env, me) {
 // ---------- channels ----------
 
 /** Every channel. #general is always there, even before anything is saved. */
-async function allChannels(env) {
+export async function allChannels(env) {
   const names = (await values(env, 'channels')).map((c) => c.name);
   return names.includes(DEFAULT_CHANNEL) ? names : [DEFAULT_CHANNEL, ...names];
 }
 
-export async function addChannel(env, rawName, createdBy) {
+async function addChannel(env, rawName, createdBy) {
   const name = cleanName(rawName, 'channel');
   const names = await allChannels(env);
-  const isNew = !names.includes(name);
-  if (isNew) {
-    if (names.length >= MAX_CHANNELS) throw new ChatError(`There can be at most ${MAX_CHANNELS} channels.`);
-    await env.CLOUD.data.put('channels', name, { name, createdBy, createdAt: Date.now() });
-  }
-  return { channel: `#${name}`, isNew };
+  if (names.includes(name)) return;
+  if (names.length >= MAX_CHANNELS) throw new ChatError(`There can be at most ${MAX_CHANNELS} channels.`);
+  await env.CLOUD.data.put('channels', name, { name, createdBy, createdAt: Date.now() });
 }
 
 export async function joinChannel(env, me, rawName) {

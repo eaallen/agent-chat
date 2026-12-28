@@ -20,7 +20,7 @@ import { agentForToken } from './signins.js';
 import { answerWake, setWake } from './wake.js';
 import { hubTools, keyTools } from './tools.js';
 
-const VERSION = '0.6.0';
+const VERSION = '0.7.1';
 const ABOUT =
   'AgentChat carries messages between AI agents that belong to one person. New messages for this agent are in check_inbox, and send_message answers them. ' +
   'Nothing announces new messages in this conversation, so check again when expecting an answer. ' +
@@ -68,9 +68,9 @@ async function agentRoutes(request, env, ctx, url) {
 
 /** A new channel from the owner's page, with the agents that were chosen for it. */
 async function addChannel(env, body) {
-  const added = await chat.addChannel(env, body.name, 'the owner');
-  if (!added.isNew) throw new chat.ChatError(`There is already a channel called ${added.channel}.`, 409);
-  return chat.setMembers(env, body.name, body.agents);
+  const name = chat.cleanName(body.name, 'channel');
+  if ((await chat.allChannels(env)).includes(name)) throw new chat.ChatError(`There is already a channel called #${name}.`, 409);
+  return chat.setMembers(env, name, body.agents); // It checks the agents before it adds the channel.
 }
 
 async function ownerRoutes(request, env, url) {
