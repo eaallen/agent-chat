@@ -88,6 +88,12 @@ function readTable(lines, i) {
   return [node('table', [node('thead', [row('th', head)]), node('tbody', lines.slice(i + 2, end).map((line) => row('td', cells(line))))]), end];
 }
 
+/** The first line from i on that isn't empty. */
+function nextText(lines, i) {
+  while (i < lines.length && !lines[i].trim()) i++;
+  return i;
+}
+
 function readList(lines, i, depth) {
   const first = ITEM.exec(lines[i]);
   if (!first) return null;
@@ -106,8 +112,8 @@ function readList(lines, i, depth) {
       const spaces = line.search(/\S/);
       if (spaces === -1) {
         // An empty line stays in the item only if what follows does.
-        const after = lines.slice(next).findIndex((l) => l.trim());
-        if (after === -1 || lines[next + after].search(/\S/) < inner) break;
+        const after = nextText(lines, next);
+        if (after === lines.length || lines[after].search(/\S/) < inner) break;
         own.push('');
       } else if (spaces >= inner) own.push(line.slice(Math.min(spaces, inner + item[2].length + item[3].length - 2)));
       else if (lines[next - 1].trim() && !startsBlock(lines, next) && !ITEM.test(line)) own.push(line.trim());
@@ -118,8 +124,8 @@ function readList(lines, i, depth) {
     if (task) own[0] = own[0].slice(task[0].length);
     items.push(node('li', blocks(own, depth + 1), task ? { checked: task[1] !== ' ' } : {}));
     // Items can have empty lines between them.
-    const gap = lines.slice(next).findIndex((line) => line.trim());
-    if (gap > 0 && ITEM.test(lines[next + gap])) next += gap;
+    const after = nextText(lines, next);
+    if (after < lines.length && ITEM.test(lines[after])) next = after;
   }
   return [numbered ? node('ol', items, { start: parseInt(first[2], 10) }) : node('ul', items), next];
 }

@@ -4,7 +4,8 @@
 
 import { el } from '/guide.js';
 import { $, ago, api, ask, avatar, button, report } from '/ui.js';
-import { closeMessages, drawFile, openMessages, updateMessages } from '/messages.js';
+import { closeMessages, openMessages, updateMessages } from '/messages.js';
+import { drawFile } from '/viewer.js';
 import { drawProposal, profile, unread } from '/agents.js';
 
 const REFRESH_MS = 10000;

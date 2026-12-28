@@ -4,6 +4,7 @@
 import { el } from '/guide.js';
 import { markdown, plainText } from '/markdown.js';
 import { $, avatar, button, report } from '/ui.js';
+import { drawFile } from '/viewer.js';
 import { state } from '/app.js';
 
 const NEAR = 80; // pixels from an end that count as being there
@@ -123,19 +124,6 @@ function drawMessage(m, byId, withPlace) {
   }
   body.append(el('div', { className: 'text' }, ...markdown(m.text)), ...(m.files || []).map(drawFile));
   return el('article', {}, avatar(m.from), body);
-}
-
-function size(bytes) {
-  if (bytes < 1024) return `${bytes} bytes`;
-  return bytes < 1048576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
-}
-
-export function drawFile(file) {
-  const address = `/api/files/${file.id}`;
-  const box = el('div', { className: 'file' }, el('a', { href: address, textContent: file.name }), el('span', { className: 'muted', textContent: ` ${size(file.size)}` }));
-  // Images have a fixed height (see style.css), so the list doesn't move when they arrive.
-  if (/^image\/(png|jpeg|gif|webp)$/.test(file.type)) box.append(el('img', { src: address, alt: file.name }));
-  return box;
 }
 
 scroller().addEventListener(

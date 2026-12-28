@@ -85,6 +85,14 @@
       </form>
     </dialog>
 
+    <dialog id="viewer" closedby="any" aria-labelledby="file-name">
+      <header>
+        <div><h2 id="file-name"></h2><p class="muted"><span id="file-size"></span> <span id="file-download"></span></p></div>
+        <button id="file-close" type="button">Close</button>
+      </header>
+      <div id="file-content" tabindex="0"></div>
+    </dialog>
+
     <dialog id="how-dialog">
       <div id="how"></div>
     </dialog>
