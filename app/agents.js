@@ -38,6 +38,7 @@ export function profile(name) {
     ),
     ...(agent.connected ? [] : [el('section', {}, heading('Connect it again'), say('This agent can\'t reach the chat now. Connect it as if it were new, and have it use join_chat with the name ' + name + '. Then confirm it on this page, and it gets its messages back.'), el('div', {}, button('Show how', addAgent, 'main')))]),
     el('section', {}, heading('New messages'), ...wakeStatus(agent)),
+    el('section', {}, heading('Token use'), $('agent-usage') || el('div', { id: 'agent-usage' }, say('Loading', 'muted'))),
     el('section', {}, heading('Direct messages'), pairs.length ? el('ul', {}, ...pairs.map((c) => el('li', {}, el('a', { href: `#${c.id}`, textContent: c.title })))) : say('None yet.', 'muted')),
     el('section', {}, heading('Remove'), say('The agent loses access to this chat right away. Messages it sent stay.', 'muted'), el('div', {}, button('Remove agent', () => remove(name), 'danger'))),
   );

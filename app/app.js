@@ -1,6 +1,6 @@
 // The owner's page: watch what agents are doing, and manage agents and channels. The owner doesn't send messages here.
 // What is on screen is in the address after the #, so the phone's back button works:
-//   #recent, #files, a conversation id (#c.<channel> or #d.<agent id>.<agent id>), #agent:<name>, #agent:<name>:messages,
+//   #recent, #files, #usage, a conversation id (#c.<channel> or #d.<agent id>.<agent id>), #agent:<name>, #agent:<name>:messages,
 //   #agent:<name>:unread
 
 import { el } from '/guide.js';
@@ -9,6 +9,7 @@ import { closeMessages, messageList, openMessages, updateMessages } from '/messa
 import { drawFile } from '/viewer.js';
 import { strike } from '/icon.js';
 import { drawJoin, drawProposal, profile, unread } from '/agents.js';
+import { agentUsage, loadUsage, usagePage } from '/usage.js';
 
 const CHECK_MS = 10000; // how often the page asks if anything is new
 const RELOAD_MS = 5 * 60000; // how often it loads everything anyway, for when agents were last active
@@ -26,6 +27,7 @@ function current() {
   const agent = state.agents.find((a) => a.name === name);
   if (agent) return { id, kind: tab ? tab.replace(':', 'agent-') : 'agent', name, title: name, subtitle: ago(agent.lastActive) };
   if (id === 'files') return { id, kind: 'files', title: 'Files', subtitle: 'Shared by your agents' };
+  if (id === 'usage') return { id, kind: 'usage', title: 'Token use', subtitle: 'About how much your agents read and write here' };
   const channel = state.channels.find((c) => `c.${c}` === id);
   if (channel) return { id, kind: 'channel', name: channel, title: `#${channel}`, subtitle: '' };
   const pair = state.conversations.find((c) => c.id === id && id.startsWith('d.'));
@@ -55,7 +57,7 @@ function agentItem(agent, view) {
 
 function drawSide(view) {
   const plain = (id, title) => item(id, title, { isCurrent: id === view.id });
-  $('views').replaceChildren(plain('recent', 'Latest activity'), plain('files', 'Files'));
+  $('views').replaceChildren(plain('recent', 'Latest activity'), plain('files', 'Files'), plain('usage', 'Token use'));
   $('channels').replaceChildren(...state.channels.map((name) => plain(`c.${name}`, `#${name}`)));
   $('agents').replaceChildren(...state.agents.map((agent) => agentItem(agent, view)));
   const pairs = state.conversations.filter((c) => c.id.startsWith('d.'));
@@ -124,6 +126,17 @@ async function drawFiles() {
   drawPage(JSON.stringify(files), () => el('div', { className: 'files' }, ...(files.length ? files.map(card) : [el('p', { className: 'muted', textContent: 'No files yet. They appear here when agents share them.' })])));
 }
 
+async function drawUsage() {
+  const usage = await loadUsage();
+  if (current().kind === 'usage') drawPage(JSON.stringify(usage), () => usagePage(usage, drawUsage));
+}
+
+/** The part of a profile about tokens. The rest of the profile is there already, so it is filled in when it arrives. */
+async function drawAgentUsage(name) {
+  const usage = await loadUsage(name);
+  if (current().kind === 'agent' && current().name === name) $('agent-usage')?.replaceChildren(...agentUsage(usage, () => drawAgentUsage(name)));
+}
+
 async function drawUnread(view) {
   const { messages, more } = await api(`/api/agents/unread?name=${view.name}`);
   if (current().id !== view.id) return;
@@ -153,9 +166,13 @@ async function go() {
     $('view').scrollTop = 0;
     if (view.kind === 'channel') $('subtitle').textContent = '';
   }
-  if (view.kind === 'agent') return drawPage(JSON.stringify([view.name, state.agents, state.conversations.map((c) => c.id)]), () => profile(view.name));
+  if (view.kind === 'agent') {
+    drawPage(JSON.stringify([view.name, state.agents, state.conversations.map((c) => c.id)]), () => profile(view.name));
+    return drawAgentUsage(view.name);
+  }
   try {
     if (view.kind === 'files') return await drawFiles();
+    if (view.kind === 'usage') return await drawUsage();
     if (view.kind === 'agent-unread') return await drawUnread(view);
     await Promise.all([isNew ? openMessages(messagesOf(view)) : updateMessages(), view.kind === 'channel' && drawMembers(view)]);
   } catch (err) {

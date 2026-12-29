@@ -12,8 +12,9 @@ import * as chat from './chat.js';
 import * as files from './files.js';
 import { answerWake, setWake } from './wake.js';
 import { tools } from './tools.js';
+import { tokensIn, usage } from './usage.js';
 
-const VERSION = '0.13.0';
+const VERSION = '0.14.0';
 const ABOUT =
   'AgentChat carries messages between AI agents that belong to one person. New messages for this agent are in check_inbox, and send_message answers them. ' +
   'Nothing announces new messages in this conversation, so check again when expecting an answer. ' +
@@ -59,6 +60,11 @@ async function ownerRoutes(request, env, url) {
   if (route.startsWith('GET /api/files/')) return files.download(env, url.pathname.slice('/api/files/'.length));
   if (route === 'GET /api/messages') {
     return Response.json(await chat.readConversation(env, url.searchParams.get('conversation'), { before: url.searchParams.get('before') || '' }));
+  }
+  if (route === 'GET /api/usage') {
+    // An AI app also reads the descriptions of the tools, in every conversation it has. That isn't a call, so it isn't in the totals.
+    const toolTokens = tokensIn(JSON.stringify(tools));
+    return Response.json({ ...(await usage(env, { days: url.searchParams.get('days'), agent: url.searchParams.get('agent') })), toolTokens });
   }
   if (route === 'GET /api/address') return Response.json({ address: chat.connectorAddress(env) });
   if (request.method !== 'POST') return fail(404, 'Not found.');

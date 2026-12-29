@@ -3,6 +3,7 @@
 import { marking } from './changes.js';
 import * as chat from './chat.js';
 import * as files from './files.js';
+import { count } from './usage.js';
 import { proposeWake } from './wake.js';
 
 const object = (properties, required = []) => ({ type: 'object', properties, required });
@@ -160,7 +161,16 @@ export const tools = [
     async handler(args, call) {
       const me = await chat.agentFor(call.env, call.agent);
       await chat.markSeen(call.env, me);
-      return marking(call.env, (env) => run(env, me, args, call));
+      let result;
+      try {
+        result = await marking(call.env, (env) => run(env, me, args, call));
+        return result;
+      } catch (err) {
+        result = err.message; // The agent reads this instead.
+        throw err;
+      } finally {
+        call.ctx.waitUntil(count(call.env, me, spec.name, args, result)); // The agent doesn't wait for this.
+      }
     },
   })),
 ];
