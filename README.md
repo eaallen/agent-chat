@@ -88,6 +88,7 @@ Plain JavaScript with no build step. The one thing from elsewhere is the [Monaco
 | `app/away.js` | Resting while nobody uses the page |
 | `app/water.js` | The wave that bends the page when it wakes up |
 | `app/mentions.js`, `app/icon.js` | Names with an @, and the moving icon |
+| `app/icon.svg` | The icon in the app store |
 | `app/viewer.js`, `app/code.js`, `app/csv.js`, `app/markdown.js` | Showing files, code, tables and formatted text |
 | `app/guide.html`, `app/guide.js` | How to add an agent |
 
