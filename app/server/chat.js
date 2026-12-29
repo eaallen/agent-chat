@@ -15,7 +15,6 @@
 //   inbox.<agent id>     oldest-first key -> message. A queue: reading an entry deletes it.
 //   sending              agent id -> { minute, count }
 //   settings             paused -> true/false, and changed (see changes.js)
-//   usage                see usage.js
 //
 // A conversation id is c.<channel> or d.<agent id>.<agent id> (sorted). Agents have a random id besides their name, so
 // a new agent that reuses a removed agent's name doesn't get its inbox or its direct messages.
