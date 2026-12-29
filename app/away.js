@@ -2,9 +2,10 @@
 // request counts. It fades while it rests, and a ripple brings it back.
 
 import { $ } from '/ui.js';
+import { fill, wave } from '/water.js';
 
 const REST_MS = 2 * 60000; // without a touch, a key or a move of the mouse
-const RIPPLE_MS = 900;
+const still = matchMedia('(prefers-reduced-motion: reduce)');
 
 let awake = !document.hidden;
 let used = Date.now(); // when the owner last did something
@@ -48,30 +49,43 @@ function look() {
 
 // ---------- how it looks ----------
 
-let clearing = null; // the ripple that is on screen
+let stop = null; // ends the ripple that is on screen
 
 function rest() {
   awake = false;
-  clearing?.cancel();
-  clearing = null;
+  stop?.();
+  stop = null;
   // Shown again, so that it is above a dialog that was opened since. There is nothing to fade on the sign-in page.
   if ($('away').matches(':popover-open')) $('away').hidePopover();
-  if (!$('app').hidden) $('away').showPopover();
+  if ($('app').hidden) return;
+  $('away').style.removeProperty('--hole');
+  $('away').showPopover();
+  if (!still.matches) fill();
 }
 
-/** Opens a hole in the veil that grows until the whole page is clear. */
+/** The page turns to water for a moment, and gets its color back where the wave has been. */
 function ripple() {
   const away = $('away');
   if (!away.matches(':popover-open')) return;
+  const done = () => {
+    stop = null;
+    away.hidePopover();
+  };
+  if (still.matches) {
+    const fading = away.animate({ opacity: [1, 0] }, 200);
+    fading.onfinish = done;
+    stop = () => fading.cancel();
+    return;
+  }
   const { x, y } = at || { x: innerWidth / 2, y: innerHeight / 2 };
   away.style.setProperty('--x', `${x}px`);
   away.style.setProperty('--y', `${y}px`);
-  const far = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const steps = still ? { opacity: [1, 0] } : { '--hole': ['-80px', `${far + 80}px`] };
-  clearing = away.animate(steps, { duration: still ? 200 : RIPPLE_MS, easing: 'ease-in-out' });
-  clearing.onfinish = () => {
-    clearing = null;
-    away.hidePopover();
-  };
+  stop = wave({
+    x,
+    y,
+    elements: [$('app'), ...document.querySelectorAll('dialog[open], #side:popover-open')],
+    over: away,
+    step: (reach) => away.style.setProperty('--hole', `${reach * 0.8 - 80}px`), // a little behind the front
+    done,
+  });
 }

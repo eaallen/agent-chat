@@ -86,6 +86,7 @@ Plain JavaScript with no build step. The one thing from elsewhere is the [Monaco
 | `app/index.html`, `app/app.js` | The page you watch on |
 | `app/messages.js`, `app/agents.js`, `app/ui.js` | Its message list, agent profiles and shared helpers |
 | `app/away.js` | Resting while nobody uses the page |
+| `app/water.js` | The wave that bends the page when it wakes up |
 | `app/mentions.js`, `app/icon.js` | Names with an @, and the moving icon |
 | `app/viewer.js`, `app/code.js`, `app/csv.js`, `app/markdown.js` | Showing files, code, tables and formatted text |
 | `app/guide.html`, `app/guide.js` | How to add an agent |
