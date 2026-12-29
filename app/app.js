@@ -4,6 +4,7 @@
 //   #agent:<name>:unread
 
 import { el } from '/guide.js';
+import { isAwake, watch } from '/away.js';
 import { $, ago, api, ask, avatar, button, report } from '/ui.js';
 import { closeMessages, messageList, openMessages, updateMessages } from '/messages.js';
 import { drawFile } from '/viewer.js';
@@ -11,11 +12,12 @@ import { strike } from '/icon.js';
 import { drawJoin, drawProposal, profile, unread } from '/agents.js';
 import { agentUsage, loadUsage, usagePage } from '/usage.js';
 
-const CHECK_MS = 10000; // how often the page asks if anything is new
+const CHECK_MS = 10000; // how often the page asks if anything is new, while the owner uses it (away.js)
 const RELOAD_MS = 5 * 60000; // how often it loads everything anyway, for when agents were last active
 
 export let state = null; // the last /api/overview
 let shown = ''; // the view on screen
+let checkedAt = 0; // when the page last asked if anything is new
 let loaded = { changed: null, at: 0 }; // the last change that is on screen, and when everything was loaded
 
 // ---------- where the owner is ----------
@@ -183,6 +185,7 @@ async function go() {
 }
 
 export async function refresh() {
+  checkedAt = Date.now();
   const before = state;
   state = await api('/api/overview');
   // Names and pictures are in everything on screen, so it is drawn again when one changes.
@@ -199,6 +202,7 @@ export async function refresh() {
 
 /** Loads everything again only if something is new, because every load is many reads from the owner's cloud. */
 async function check() {
+  checkedAt = Date.now();
   const isOld = Date.now() - loaded.at > RELOAD_MS;
   if (isOld || (await api('/api/changed')).changed !== loaded.changed) return refresh();
   const view = current();
@@ -270,7 +274,16 @@ if (window.top === window.self) {
     if (state) go().catch(report);
   });
   $('side').addEventListener('toggle', (event) => event.newState === 'open' && strike());
-  const start = () => refresh().catch((err) => $('signin').hidden && $('app').hidden && document.body.prepend(el('p', { className: 'card problem', textContent: err.message })));
-  start();
-  setInterval(() => !document.hidden && !$('app').hidden && check().catch(() => {}), CHECK_MS);
+  let started = false;
+  const start = () => {
+    started = true;
+    refresh().catch((err) => $('signin').hidden && $('app').hidden && document.body.prepend(el('p', { className: 'card problem', textContent: err.message })));
+  };
+  const checkNow = () => !$('app').hidden && check().catch(() => {});
+  watch(() => {
+    if (!started) start(); // The page was opened in a tab that nobody has looked at until now.
+    else if (Date.now() - checkedAt >= CHECK_MS) checkNow();
+  });
+  if (isAwake()) start();
+  setInterval(() => isAwake() && checkNow(), CHECK_MS);
 }

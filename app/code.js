@@ -11,6 +11,16 @@ const MONACO = 'https://cdn.jsdelivr.net/npm/monaco-editor@0.58.0/min/';
 function inFrame(monacoAddress) {
   const tell = (message) => parent.postMessage(message, '*');
 
+  // The page can't see what happens in here, and it rests when nobody uses it.
+  let told = 0;
+  for (const type of ['pointerdown', 'pointermove', 'touchmove', 'wheel', 'keydown']) {
+    addEventListener(type, () => {
+      if (Date.now() - told < 5000) return;
+      told = Date.now();
+      tell('used');
+    }, { capture: true, passive: true });
+  }
+
   addEventListener('message', async ({ source, data }) => {
     if (source !== parent) return;
     const { monaco } = window;
