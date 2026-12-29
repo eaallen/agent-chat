@@ -2,9 +2,11 @@
 // agent writes (the arguments) and what it reads (the answer). Both are counted here, by day, agent and place.
 //
 // Collections:
-//   usage     <day>.<agent id>.<slot> -> { name, places: { <place>: [read, written, calls, messages sent] } }
+//   usage     <day>.<agent id>.<slot> -> { name, places: { <place>: [read, written, calls, messages sent] },
+//                                          tools: { <tool>: [characters read, characters written, calls] } }
 //
-// A day is a date in UTC. A place is "#channel", or one of the names in PLACES. Records are totals, so that a call costs
+// A day is a date in UTC. A place is "#channel", or one of the names in PLACES. The page doesn't show the
+// characters. They are kept so that old days can be estimated again in a better way. Records are totals, so that a call costs
 // one read and one write, however busy the chat is.
 
 import { allAgents, ChatError, findAgent } from './chat.js';
@@ -39,16 +41,17 @@ export function tokensIn(text) {
 
 const asSent = (value) => (typeof value === 'string' ? value : JSON.stringify(value, null, 2)); // as the cloud sends it
 
-function readIn(result) {
-  if (!Array.isArray(result?.content)) return tokensIn(asSent(result));
-  return result.content.reduce((sum, part) => sum + (part.type === 'image' ? IMAGE_TOKENS : tokensIn(part.text || '')), 0);
+/** What the agent read: { text, images }, with the number of pictures. */
+function readFrom(result) {
+  if (!Array.isArray(result?.content)) return { text: asSent(result ?? ''), images: 0 };
+  return { text: result.content.map((part) => part.text || '').join(''), images: result.content.filter((part) => part.type === 'image').length };
 }
 
 /** What the agent wrote. A file that a program sent was never written by the AI, so only the rest of that call counts. */
-function writtenIn(tool, args) {
-  if (tool !== 'share_file' || (args.base64 === undefined && args.sha256 === undefined)) return tokensIn(JSON.stringify(args));
+function writtenBy(tool, args) {
+  if (tool !== 'share_file' || (args.base64 === undefined && args.sha256 === undefined)) return JSON.stringify(args);
   const { base64, text, ...rest } = args;
-  return tokensIn(JSON.stringify(rest));
+  return JSON.stringify(rest);
 }
 
 // ---------- counting ----------
@@ -56,9 +59,7 @@ function writtenIn(tool, args) {
 const placeOf = (to) => (String(to).startsWith('#') ? to : PLACES.direct);
 
 /** Where a call's tokens belong, as { place: [read, written, calls, sent] }. A call that failed belongs to no channel. */
-function shares(tool, args, result) {
-  const read = readIn(result ?? '');
-  const written = writtenIn(tool, args);
+function shares(tool, args, result, read, written) {
   if (tool === 'send_message' && result?.sent) return { [placeOf(result.to)]: [read, written, 1, 1] };
   if (tool === 'read_history' && result?.messages) {
     const other = String(args.with).trim().toLowerCase().replace(/\s+/g, '-');
@@ -95,9 +96,13 @@ export async function count(env, agent, tool, args, result) {
   const key = `${day}.${agent.id}.${slot}`;
   busy.add(key);
   try {
-    const { places = {} } = (await env.CLOUD.data.get('usage', key)) || {};
-    for (const [place, share] of Object.entries(shares(tool, args, result))) places[place] = add(places[place], share);
-    await env.CLOUD.data.put('usage', key, { name: agent.name, places });
+    const input = readFrom(result);
+    const output = writtenBy(tool, args);
+    const split = shares(tool, args, result, tokensIn(input.text) + input.images * IMAGE_TOKENS, tokensIn(output));
+    const { places = {}, tools = {} } = (await env.CLOUD.data.get('usage', key)) || {};
+    for (const [place, share] of Object.entries(split)) places[place] = add(places[place], share);
+    tools[tool] = add(tools[tool] || [0, 0, 0], [input.text.length, output.length, 1]);
+    await env.CLOUD.data.put('usage', key, { name: agent.name, places, tools });
   } catch (err) {
     console.error('Could not count tokens:', err); // The agent's call worked, so it must not fail for this.
   } finally {

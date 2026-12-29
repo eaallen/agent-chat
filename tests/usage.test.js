@@ -93,6 +93,17 @@ test('a file that a program sends is not output, and a picture is not counted by
   assert.ok(read >= 1500 && read < 1650, `${read}`);
 });
 
+test('characters are kept by tool, as the agent got them', async () => {
+  const { world, ada } = await pair();
+  const args = { to: 'bea', text: 'hi there' };
+  const { body } = await world.callTool('send_message', args, ada.key);
+  await world.callTool('check_inbox', {}, ada.key);
+  await world.callTool('check_inbox', {}, ada.key);
+  const [{ value }] = (await world.env.CLOUD.data.list('usage')).items;
+  assert.deepEqual(value.tools.send_message, [JSON.stringify(body, null, 2).length, JSON.stringify(args).length, 1]);
+  assert.equal(value.tools.check_inbox[2], 2);
+});
+
 test('calls at the same time are all counted', async () => {
   const { world, ada } = await pair();
   await Promise.all(Array.from({ length: 6 }, () => world.callTool('list_agents', {}, ada.key)));
