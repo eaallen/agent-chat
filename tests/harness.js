@@ -12,7 +12,7 @@
 //   files.delete(path), files.share(path, seconds) -> { url }
 //   isOwner(request) -> boolean. Here: header x-test-owner: 1 means the signed-in owner.
 //   mcp.serve(request, { tools, ... }, ctx) -> Response. Here the body is { tool, args }, and the answer has the tool's
-//     result or the error it threw. The real one speaks MCP and gets the caller from the owner's cloud. Here the header
+//     result, read from its text, or the error it threw. The real one speaks MCP and gets the caller from the owner's cloud. Here the header
 //     x-test-connection says which connection is calling. Without a tool, it answers with the names of the tools.
 // Values are stored through a JSON round trip, so undefined fields disappear, as they would
 // in real storage. Documented limits the code depends on are left to the code itself.
@@ -80,7 +80,8 @@ export function makeWorld() {
           const id = request.headers.get('x-test-connection');
           const agent = id ? { id, name: `App of ${id}` } : null;
           try {
-            return Response.json(await options.tools.find((t) => t.name === tool).handler(args, { env, ctx, request, agent }));
+            const answer = await options.tools.find((t) => t.name === tool).handler(args, { env, ctx, request, agent });
+            return Response.json(typeof answer === 'string' ? JSON.parse(answer) : answer);
           } catch (err) {
             if (!err.status) throw err;
             return Response.json({ error: err.message }, { status: err.status });

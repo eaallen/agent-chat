@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorld } from './harness.js';
+import { tools } from '../app/server/tools.js';
 import { tokensIn } from '../app/server/usage.js';
 
 const get = async (world, query = '') => (await world.owner(`/api/usage${query}`)).body;
@@ -61,7 +62,7 @@ test('an inbox with several places is split, and adds up', async () => {
   const inbox = await world.callTool('check_inbox', {}, bea.key);
   const usage = await get(world, '?agent=bea');
   assert.deepEqual(usage.agents.map((a) => a.name), ['bea']);
-  assert.equal(usage.total.read, tokensIn(JSON.stringify(inbox.body, null, 2)));
+  assert.equal(usage.total.read, tokensIn(JSON.stringify(inbox.body)));
   assert.equal(usage.total.calls, 1);
   assert.ok(place(usage, '#general').read > place(usage, 'direct').read);
 });
@@ -100,8 +101,15 @@ test('characters are kept by tool, as the agent got them', async () => {
   await world.callTool('check_inbox', {}, ada.key);
   await world.callTool('check_inbox', {}, ada.key);
   const [{ value }] = (await world.env.CLOUD.data.list('usage')).items;
-  assert.deepEqual(value.tools.send_message, [JSON.stringify(body, null, 2).length, JSON.stringify(args).length, 1]);
+  assert.deepEqual(value.tools.send_message, [JSON.stringify(body).length, JSON.stringify(args).length, 1]);
   assert.equal(value.tools.check_inbox[2], 2);
+});
+
+test('answers have no spacing that agents would pay for', async () => {
+  const { world, ada } = await pair();
+  const call = (name, args, id = ada.key) => tools.find((t) => t.name === name).handler(args, { env: world.env, ctx: world.ctx, agent: { id, name: 'App' } });
+  const answers = [await call('join_chat', { name: 'cleo' }, 'another'), await call('list_agents', {}), await call('check_inbox', {})];
+  for (const answer of answers) assert.equal(answer, JSON.stringify(JSON.parse(answer)));
 });
 
 test('calls at the same time are all counted', async () => {

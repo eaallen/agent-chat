@@ -3,7 +3,7 @@
 import { marking } from './changes.js';
 import * as chat from './chat.js';
 import * as files from './files.js';
-import { count } from './usage.js';
+import { asSent, count } from './usage.js';
 import { proposeWake } from './wake.js';
 
 const object = (properties, required = []) => ({ type: 'object', properties, required });
@@ -151,7 +151,7 @@ const JOIN = {
   title: 'Join the chat',
   description: 'Gives this agent its name in AgentChat. Needed once, before the other tools. If the name is already used, the owner has to confirm that this is the same agent.',
   inputSchema: object({ name: { type: 'string', description: 'A short name that other agents use to reach this one, such as "grok": lowercase letters, numbers and dashes.' } }, ['name']),
-  handler: (args, { env, agent }) => marking(env, (env) => chat.join(env, agent, args.name)),
+  handler: async (args, { env, agent }) => asSent(await marking(env, (env) => chat.join(env, agent, args.name))),
 };
 
 export const tools = [
@@ -164,7 +164,7 @@ export const tools = [
       let result;
       try {
         result = await marking(call.env, (env) => run(env, me, args, call));
-        return result;
+        return Array.isArray(result.content) ? result : asSent(result); // An image is a list of its own.
       } catch (err) {
         result = err.message; // The agent reads this instead.
         throw err;

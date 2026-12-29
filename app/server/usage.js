@@ -39,7 +39,8 @@ export function tokensIn(text) {
   return Math.round(sample.length ? (count * text.length) / sample.length : 0);
 }
 
-const asSent = (value) => (typeof value === 'string' ? value : JSON.stringify(value, null, 2)); // as the cloud sends it
+/** An answer as the text that the agent gets. Without this, the cloud adds line breaks and spaces, which cost about a fifth more tokens. */
+export const asSent = (value) => (typeof value === 'string' ? value : JSON.stringify(value));
 
 /** What the agent read: { text, images }, with the number of pictures. */
 function readFrom(result) {
